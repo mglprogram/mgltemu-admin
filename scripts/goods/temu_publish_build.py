@@ -1128,15 +1128,15 @@ def ensure_size_template(
 ) -> dict[str, Any]:
     """`pick_size_template` 的可写版：没匹配就真的建一个（createSizeSpec），返回新 businessId。
 
-    必须建**商品私有模板**（`catId=<叶子类目>` + `reusable=false`），
-    公共同名模板（`reusable=true`）草稿里挂了也不渲染，后台照样显示「+ 添加尺码表」。
+    必须建**商品私有模板**（`reusable=False`，`catId` 传不传都可以），
+    公共模板（`reusable=true`）草稿里挂了也不渲染，后台照样显示「+ 添加尺码表」。
     """
     pick = pick_size_template(cat_id, schema, profile, want, sess=sess,
                               name_hint=name_hint, draft_id=draft_id)
     if pick["reused"] or not pick.get("vo"):
         return pick
     payload = build_sizespec_payload(pick["vo"], new_name=name_hint or pick["vo"].get("name"),
-                                     cat_id=cat_id, reusable=False)
+                                     cat_id=None, reusable=False)
     new_id = sess.sizespec_create(payload)
     pick["businessId"] = int(new_id)
     pick["reused"] = False
@@ -1170,8 +1170,12 @@ def build_sizespec_payload(
     records = [{"values": dict(r.get("values") or {})}
                for r in (content.get("records") or [])]
 
+    # ⚠ 默认必须是**私有模板**（reusable=False）。前端手动「添加尺码表」时发的
+    #   createSizeSpec 请求体是 `{content, classId, name, reusable:false, ext}`
+    #   —— **根本不带 catId**。早先「catId 为空就当公共模板」的推断是错的，
+    #   会建出 `reusable=true` 的模板，草稿里挂上也不渲染（后台一直显示「+ 添加尺码表」）。
     if reusable is None:
-        reusable = cat_id is None
+        reusable = False
 
     payload: dict[str, Any] = {
         "content": {

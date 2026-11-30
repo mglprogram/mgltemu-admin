@@ -25,12 +25,18 @@ class TestSizespecPayloadReusable(unittest.TestCase):
     def setUp(self):
         self.vo = pb.build_size_template_vo("top", WANT, base_vo={"classId": 5}, name="202301")
 
-    def test_no_cat_id_implies_reusable(self):
+    def test_default_is_private_not_public(self):
+        """默认必须是私有模板（reusable=False）。
+
+        2026-11-30 抓包：前端「添加尺码表」发的 createSizeSpec 是
+        `{content, classId, name, reusable:false, ext}` —— 根本不带 catId。
+        早先「catId 为空就当公共模板」的推断是错的，建出来挂上也不渲染。
+        """
         p = pb.build_sizespec_payload(self.vo, new_name="202301", cat_id=None)
         self.assertIsNone(p["catId"])
-        self.assertTrue(p["reusable"])
+        self.assertFalse(p["reusable"])
 
-    def test_with_cat_id_is_product_private(self):
+    def test_cat_id_does_not_force_public(self):
         p = pb.build_sizespec_payload(self.vo, new_name="x", cat_id=31910)
         self.assertEqual(p["catId"], 31910)
         self.assertFalse(p["reusable"])
@@ -57,8 +63,8 @@ class TestSizespecPayloadReusable(unittest.TestCase):
         pick = pb.ensure_size_template(31910, schema, "top", WANT, FakeSess(), name_hint="202301")
         self.assertFalse(pick["reused"])
         self.assertEqual(pick["businessId"], 123)
-        # 关键：必须是私有模板，否则后台不渲染
-        self.assertEqual(captured["catId"], 31910)
+        # 关键：必须是私有模板，否则后台不渲染；catId 前端本来就不传
+        self.assertIsNone(captured["catId"])
         self.assertFalse(captured["reusable"])
         self.assertEqual(captured["name"], "202301")
 
