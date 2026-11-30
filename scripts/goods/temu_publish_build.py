@@ -485,7 +485,21 @@ def build_draft_save_payload(
         errors.append("spec 缺少 title_en（英文名称）")
 
     # 4) 商品属性
-    prop_reqs, e_prop, w_prop = build_properties(spec.get("attributes") or {}, tpl_props)
+    # 支持 attributes_preset 预置组（如 "套装"），spec 里写的 attributes 会覆盖预设
+    _attrs = spec.get("attributes") or {}
+    _preset = spec.get("attributes_preset")
+    if _preset:
+        try:
+            import temu_publish_presets as _ps  # noqa: PLC0415
+
+            if str(_preset) not in _ps.PRESETS:
+                warns.append("attributes_preset=%r 不存在（可选：%s），已忽略"
+                             % (_preset, ", ".join(_ps.names())))
+            else:
+                _attrs = _ps.resolve(str(_preset), _attrs)
+        except Exception as e:  # noqa: BLE001
+            warns.append("attributes_preset=%r 加载失败：%s" % (_preset, str(e)[:80]))
+    prop_reqs, e_prop, w_prop = build_properties(_attrs, tpl_props)
     errors.extend(e_prop)
     warns.extend(w_prop)
 
