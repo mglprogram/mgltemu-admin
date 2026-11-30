@@ -612,7 +612,24 @@ def apply_rules(panel: dict, store: str, rules_path: Path = None) -> dict:
     #     · 写了 sizes 的老写法仍按单向处理（只给 target 借，且只限这些尺码）
     groups: list[set] = []
     sized_rules = []
+    # 禁借组（用户 2026-11-30，BD 的 202504-5SetA/B/E「只能自用」）：
+    # 段里写 `no_borrow: [{stores: [款A, 款B, ...]}]`，组内任一款**不许**跟组外互相借。
+    # 用归一后的 (code, variant) 比，所以规则里写 5SetA / BS-5SetA 都认。
+    no_borrow: list[set] = []
+    for grp in seg.get("no_borrow") or []:
+        kk = {_style_key(x) for x in (grp.get("stores") or grp.get("styles") or [])}
+        kk = {x for x in kk if x}
+        if kk:
+            no_borrow.append(kk)
+
+    def _blocked(style) -> bool:
+        k = _style_key(style)
+        return any(k in grp for grp in no_borrow) if k else False
+
     for br in brs:
+        if _blocked(br.get("target")) or any(_blocked(s) for s in (br.get("sources") or [])):
+            print("[rules] 跳过替发（禁借组）：%s ← %s" % (br.get("target"), br.get("sources")))
+            continue
         if br.get("sizes"):
             sized_rules.append(br)
             continue
