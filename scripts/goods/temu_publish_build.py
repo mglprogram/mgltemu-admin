@@ -485,9 +485,12 @@ def build_draft_save_payload(
         errors.append("spec 缺少 title_en（英文名称）")
 
     # 4) 商品属性
-    # 支持 attributes_preset 预置组（如 "套装"），spec 里写的 attributes 会覆盖预设
+    # 支持 attributes_preset 预置组（如 "套装" / "上衣"），spec 里写的 attributes 会覆盖预设。
+    # ⚠ 预置组里有的键当前类目可能没有（如"是否透明"/"风格"在某些类目不存在）：
+    #   预置带来的这类键**静默丢弃**；只有 spec 显式写的才报错。
     _attrs = spec.get("attributes") or {}
     _preset = spec.get("attributes_preset")
+    _preset_attrs: dict = {}
     if _preset:
         try:
             import temu_publish_presets as _ps  # noqa: PLC0415
@@ -496,9 +499,34 @@ def build_draft_save_payload(
                 warns.append("attributes_preset=%r 不存在（可选：%s），已忽略"
                              % (_preset, ", ".join(_ps.names())))
             else:
-                _attrs = _ps.resolve(str(_preset), _attrs)
+                _preset_attrs = _ps.resolve(str(_preset), {})
         except Exception as e:  # noqa: BLE001
             warns.append("attributes_preset=%r 加载失败：%s" % (_preset, str(e)[:80]))
+    if _preset_attrs:
+        # 预置属性必须「键和值都对得上当前类目」才保留，否则静默跳过（只记警告）。
+        # 只校验键是不够的：`风格` 在许多类目里存在但可选值只有「优雅专项」，
+        # 预置写的「运动」会直接报错 —— 那不是用户写错的，不该中断。
+        dropped = []
+        for k, v in list(_preset_attrs.items()):
+            pdef = _match_prop_def(tpl_props, k, sale_only=False)
+            if not pdef:
+                dropped.append(k)
+                _preset_attrs.pop(k)
+                continue
+            vals = pdef.get("values") or []
+            if not vals:
+                continue    # 数值/文本属性，任何值都行
+            names = ([v] if isinstance(v, list) else
+                     list(v.keys()) if isinstance(v, dict) else [v])
+            if all(_match_prop_val(pdef, str(x)) for x in names):
+                continue
+            dropped.append(k)
+            _preset_attrs.pop(k)
+        if dropped:
+            warns.append("预置属性组里这些属性当前类目不支持，已跳过：%s" % ", ".join(dropped))
+        _merged = dict(_preset_attrs)
+        _merged.update(_attrs)   # spec 显式写的覆盖预置
+        _attrs = _merged
     prop_reqs, e_prop, w_prop = build_properties(_attrs, tpl_props)
     errors.extend(e_prop)
     warns.extend(w_prop)
