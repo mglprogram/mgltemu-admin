@@ -773,8 +773,28 @@ def build_draft_save_payload(
         "cosmeticInfoReq": {},
     }
 
-    mat_img = _resolve_img(str(spec.get("material_image") or ""))
-    top_carousel = [_resolve_img(x) for x in (spec.get("carousel_images") or []) if str(x).strip()] or all_carousel
+    # 顶层轮播图 / 素材主图
+    #
+    # ⚠ 多复色时**顶层轮播图必须包含每个 SKC 的首图（颜色图）**，否则
+    #   `product/add` 报 `2000016 服饰类目货品轮播图不合法`。
+    #   实测（2026-11-30）：把 6 个复色各自的图简单拼在一起提交会被拒；
+    #   改成「每个 SKC 的 colorImageUrl 依次排列」才通过。
+    #   `materialImgUrl` 也必须非空（否则 `1000002 Material Image cannot be empty`）。
+    color_first: list[str] = []
+    for k in skc_reqs:
+        lead = k.get("colorImageUrl") or ((k.get("previewImgUrls") or [None])[0])
+        if lead and lead not in color_first:
+            color_first.append(str(lead))
+    explicit_top = [_resolve_img(x) for x in (spec.get("carousel_images") or []) if str(x).strip()]
+    if explicit_top:
+        top_carousel = explicit_top
+    elif len(skc_reqs) > 1 and color_first:
+        top_carousel = color_first
+    else:
+        top_carousel = all_carousel
+    mat_img = (_resolve_img(str(spec.get("material_image") or ""))
+               or (color_first[0] if color_first else "")
+               or (top_carousel[0] if top_carousel else ""))
 
     payload: dict[str, Any] = {
         **cat_flat,
