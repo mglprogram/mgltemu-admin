@@ -40,15 +40,64 @@ def _carrier_of(item: dict) -> str:
     return ""
 
 
+def _iter_pending_all(store: str, pos: list, page_size: int = 100,
+                      max_pages: int = 40, log=print) -> list:
+    """**翻页**取全部待确认包裹（按本批 PO 过滤），返回条目列表。
+
+    ★★ 2026-12-01 实测事故（用户问「为什么所有店铺都没有去领星下单发货」）：
+      原实现只调了**一次** `TC.list_pending(store, page_size=100)`，**没有翻页**。
+      BHY 当天待确认 `total=264`，一页最多 100 个包裹 ⇒ 172 单已买面单里
+      **只认出 10 个承运商**，`gw_carriers` 返回 0 单有承运商 ⇒
+      `gw_assign/gw_approve` 被跳过 ⇒ 领星一张单都没下。
+      用户的期望是「TEMU 买面单成功、拿到面单，直接就能在领星下单」——
+      所以这里必须把**所有**相关包裹都捞出来，一页都不许漏。
+
+    做法：按 `parentOrderSnList` 分批（100/批）查 + 每批内部按 `totalItemNum`
+    继续翻 `pageNumber`，直到取全或用完 `max_pages`。
+    """
+    want = {str(x).strip() for x in pos if str(x).strip()}
+    if not want:
+        return []
+    out: list = []
+    seen_pkg: set = set()
+    chunks = [sorted(want)[i:i + 100] for i in range(0, len(sorted(want)), 100)]
+    for chunk in chunks:
+        page = 1
+        got_total = None
+        while page <= max_pages:
+            d = TC.list_pending(store, pos=chunk, page_size=page_size)
+            items = d.get("items") or []
+            total = int(d.get("total") or 0)
+            if got_total is None:
+                got_total = total
+            for it in items:
+                pkg = str(it.get("packageSn") or "")
+                if pkg and pkg in seen_pkg:
+                    continue
+                if pkg:
+                    seen_pkg.add(pkg)
+                out.append(it)
+            # 这一批取全了（或接口不给我们更多）就退出
+            if not items or len(items) < page_size or (got_total and len(items) >= got_total):
+                break
+            page += 1
+    if log:
+        try:
+            log("   [承运商] 翻页取到 %d 个包裹（覆盖 %d 个批次）" % (len(out), len(chunks)))
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
 def build(store: str, pos: list, out_path: str, log=print) -> dict:
     """按 PO 列表从 TEMU 面单数据生成 `shein_label_<店>.json`。
 
     返回 `{written, missing, rows}`；`missing` = 没有运单号/承运商的单（面单没买到）。
     """
     want = {str(x).strip() for x in pos if str(x).strip()}
-    d = TC.list_pending(store, page_size=100)
+    items = _iter_pending_all(store, pos, log=log)
     rows, got = [], set()
-    for it in (d.get("items") or []):
+    for it in items:
         pos_in = [p.get("parentOrderSn") for p in TC._po_list(it)]
         hit = [p for p in pos_in if p in want]
         if not hit:

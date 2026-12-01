@@ -78,11 +78,17 @@ def test_skip_comments_and_blank_lines_ignored():
 # ---------------------------------------------------------------- 登记内容
 
 
-def test_weekend_dates_are_registered():
-    """用户 2026-11-27 指定：2026-11-28（周六）+ 2026-11-29（周日）不发货。"""
-    dates = _active_dates()
-    assert "2026-11-28" in dates, "11-28 没登记"
-    assert "2026-11-29" in dates, "11-29 没登记"
+def test_weekend_dates_were_registered_and_then_cleaned():
+    """2026-11-28 / 11-29 两班曾按用户要求停过，现已过期清理。
+
+    这条不再断言"必须还在名单里"（那样一过期测试就红），而是钉住**口径**：
+    名单里的日期要么是未来，要么已被清理 —— 不留过去的日子。
+    """
+    import datetime as _dt  # noqa: PLC0415
+    today = _dt.date.today()
+    for d in _active_dates():
+        assert _dt.datetime.strptime(d, "%Y-%m-%d").date() >= today, \
+            "名单里有过期日期（应清理）：%s" % d
 
 
 def test_only_valid_date_format():

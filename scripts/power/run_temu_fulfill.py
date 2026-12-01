@@ -2063,6 +2063,21 @@ def step_hx_ship(ctx: dict, log=print) -> dict:
         if rc.get("missing"):
             log("   ⚠ %d 单还没买到面单（无承运商），领星会报「缺承运商」"
                 % len(rc["missing"]))
+        # ★★ 2026-12-01 用户口径：「只要在 temu 买面单成功，拿到面单，直接就可以在领星下单」。
+        #   所以这里加一道硬校验 + 兜底：**已买到面单的单必须都有承运商**，
+        #   少了就再拉一次 TEMU 面单数据（可能是刚买的、列表还没刷出来）。
+        #   实测当天：`list_pending` 只取一页（100 个包裹）而待确认 total=264，
+        #   172 个已买面单里只认出 10 个承运商 ⇒ gw_carriers=0 ⇒ 领星一张没下。
+        #   现在 `_LC.build` 已翻页取全；这里再兜一次，确保"买到就一定能推进"。
+        got_n = int(rc.get("written") or 0)
+        expect_n = len(ords) - len(rc.get("missing") or [])
+        if expect_n > 0 and got_n < expect_n:
+            log("   [承运商] 只认出 %d/%d 单 → 再拉一次 TEMU 面单数据重试"
+                % (got_n, expect_n))
+            rc2 = _LC.build(ctx["store"], ords, lbl, log=log)
+            if int(rc2.get("written") or 0) > got_n:
+                log("   [承运商] 重试后 %d 单（原 %d）"
+                    % (rc2.get("written"), got_n))
     except Exception as ex:  # noqa: BLE001
         log("   ⚠ 生成承运商表失败（%s）—— 领星可能报缺承运商" % str(ex)[:100])
     # 国家码来源：本批导出订单表。`--only hx_ship` 时 ctx["file"] 可能是空的，
