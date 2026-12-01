@@ -71,7 +71,10 @@ def test_pipeline_json_documents_shein_flow():
     blob = " ".join("%s %s" % (k, d[k]) for k in d if k.startswith("_"))
     assert "复核运单号" in blob or "检查有没有出运单号" in blob, "没写复核要求"
     assert "1000" in blob and ("1.1" in blob or "499" in blob), "没写重量口径"
-    assert "v13" in str(d.get("_版本"))
+    # 版本号只要求「是个 vNN 且 >= 13」，不钉死具体数字（后续固化会继续升）
+    import re as _re  # noqa: PLC0415
+    m = _re.search(r"v(\d+)", str(d.get("_版本") or ""))
+    assert m and int(m.group(1)) >= 13, "版本号退回去了：%r" % d.get("_版本")
 
 
 # ---------------------------------------------------------------- 代码行为

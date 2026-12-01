@@ -96,3 +96,50 @@ def test_carrier_build_happens_before_gw_call():
     i_build = src.find("label_carriers")
     i_run = src.find("run_hx_fulfill")
     assert 0 < i_build < i_run, "承运商表没有在 run_hx_fulfill 之前生成"
+
+
+# ---------------------------------------------------------------- pipeline 写进去了
+
+
+_PIPE = os.path.join(_POWER, "data", "temu_fulfill_pipeline.json")
+
+
+def _pipe_blob() -> str:
+    import json as _json  # noqa: PLC0415
+    d = _json.load(io.open(_PIPE, encoding="utf-8"))
+    return " ".join("%s %s" % (k, d[k]) for k in d if k.startswith("_"))
+
+
+def test_pipeline_records_carrier_paging():
+    """承运商翻页那条事故必须留档（否则下次又只取一页）。"""
+    blob = _pipe_blob()
+    assert "承运商翻页" in blob, "pipeline 没记录承运商翻页口径"
+    assert "total=264" in blob or "264" in blob, "没记下真实数据（total=264 只取 100）"
+    assert "10 → 181" in blob or ("181" in blob and "10" in blob), \
+        "没记下修复效果（10 → 181 个承运商）"
+
+
+def test_pipeline_records_no_python_oms_heal():
+    """「不许在 Python 侧碰 OMS 窗口」这条必须留档（我踩过，差点白改）。"""
+    blob = _pipe_blob()
+    assert "不许在Python侧碰OMS窗口" in blob or "不要在 Python 侧碰" in blob, \
+        "没记「不要碰 OMS 窗口」的结论"
+    assert "autoOpenOms" in blob, "没写清 JS 自带自愈"
+    assert "互踢" in blob, "没写清两边会互踢"
+
+
+def test_pipeline_records_which_stores_verified():
+    """必须写清哪些店**实测**下发成功、哪些还没验（别把"能跑"说成"都跑过"）。"""
+    blob = _pipe_blob()
+    assert "BHY" in blob and "188" in blob, "没记 BHY 实测 188 成功"
+    assert "BS" in blob and "130" in blob, "没记 BS 实测 130 成功"
+    assert "尚未补跑" in blob or "无产物" in blob, \
+        "没写清 BEL/BD/BAN/BE 还没验证（不许模糊成『都实现了』）"
+
+
+def test_pipeline_version_is_v14_or_later():
+    import json as _json  # noqa: PLC0415
+    import re as _re  # noqa: PLC0415
+    d = _json.load(io.open(_PIPE, encoding="utf-8"))
+    m = _re.search(r"v(\d+)", str(d.get("_版本") or ""))
+    assert m and int(m.group(1)) >= 14, "版本没升到 v14+：%r" % d.get("_版本")
