@@ -2091,7 +2091,19 @@ def step_hx_ship(ctx: dict, log=print) -> dict:
     if not xlsx:
         log("   ⚠ 没找到本批导出表 → 国家码按 US 兜底（多国订单会建单失败）")
     rep = os.path.join(ctx["out_dir"], "hx_oms_ship_%s.json" % ctx["store"])
-    # ★ 2026-11-11 二次收敛（用户令「把 hx-lingxing-fulfill 这个 skill pipeline 化」）：
+
+        # ★★ 2026-12-01 排查结论（保留了这句，别再重复踩）：
+    #   `hx_ship` 曾经报 `[FATAL] 连不上 OMS 页面` 并白跑 30 分钟。
+    #   一度以为要在 Python 侧自己开 OMS 窗口/开 OMS 页 —— **错了**：
+    #   `scripts/oms/hx_ship_gw.js` 的 `attach()` 自带 `autoOpenOms()` 自愈，
+    #   会执行 `ziniao-cli store open --id 27663658415319 --url
+    #   https://oms.xlwms.com/platform/order/list` 并重试 attach，实测**一次就救回来**
+    #   （日志：`[attach] 第 1 次重试连上了（port=59316）`，随后 130/130 全成功，193 秒）。
+    #   而 Python 侧若抢先自己开一张 OMS 页，它的 attach 判活规则（必须有
+    #   `oms-token` 且能 eval 出 title）会把那张没登录完的页判死 →
+    #   进而 close→open **整窗重启** → 把我们开的页冲掉 → 双方互踢，永远连不上。
+    #   ⇒ **不要在 Python 侧碰 OMS 窗口**，把自愈完全交给 JS。
+# ★ 2026-11-11 二次收敛（用户令「把 hx-lingxing-fulfill 这个 skill pipeline 化」）：
     #   页面动作仍由 `hx_oms_ship.py` 实现，但**编排**统一走 `run_hx_fulfill.py --stage ship`
     #   （步骤顺序的唯一定义＝`data/hx_fulfill_pipeline.json`）。这里只传单号 + 产物目录。
     # ★ 2026-11-12 用户令「把领星发货替换成 API 接口」：`--stage ship` 现在是 **API 5 步**
