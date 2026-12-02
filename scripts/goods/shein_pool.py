@@ -340,12 +340,30 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                         break
                     quota_over[s] += 1
                     rem -= 1
-                # ③ 目标 = min(减半值, 日均份额)；日均=0 的店分不到 → 清空
+                # ③ 目标 = min(减半值, 日均份额)
+                #    用户 2026-12-02：**即使某个店不出单也保底 5 件**（min_buffer）。
+                #    保底从「有销量店的份额」里匀，不能靠剩余额度（池子早就分完了）。
                 for s in order:
-                    if dl[s] <= 0:
-                        quota_over[s] = 0
-                    else:
-                        quota_over[s] = min(half[s], quota_over.get(s, 0))
+                    quota_over[s] = min(half[s], quota_over.get(s, 0)) if dl[s] > 0 else 0
+                guard = int(max(0, int(cfg.get("min_buffer") or 0)))
+                if guard > 0:
+                    for s in order:
+                        if quota_over[s] >= guard or half[s] < guard:
+                            continue
+                        need = min(guard, half[s]) - quota_over[s]
+                        if need <= 0:
+                            continue
+                        # 从份额最大的店扣，扣到不低于 guard
+                        for donor in sorted(order, key=lambda x: -quota_over[x]):
+                            if need <= 0:
+                                break
+                            if donor == s or quota_over[donor] <= guard:
+                                continue
+                            take = min(need, quota_over[donor] - guard)
+                            if take > 0:
+                                quota_over[donor] -= take
+                                quota_over[s] += take
+                                need -= take
             for s in order:
                 row = members[s]
                 now_i = int(row.get("now") or 0)
