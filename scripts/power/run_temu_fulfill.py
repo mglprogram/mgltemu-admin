@@ -721,62 +721,74 @@ def _probe_store_view(timeout_s: int = 30, domain: str = "us") -> str:
 
 
 def step_refresh_stock(ctx: dict, log=print) -> dict:
-    """**拉最新库存 → 再更新系统的「库存跟踪」**（只读抓取，不碰浏览器写操作）。
+    """**拉最新库存 → 更新「库存跟踪」面板**（只读抓取，不碰浏览器写操作）。
 
     用户 2026-11-06 口径：
       · 原话1：「在发货前加一个步骤：抓取恒信领星和帕沃尔的最新库存」
       · 原话2（追问）：「发货的第一步，更新系统的跟踪库存」
-    ★ 第一版只做了两个源、**漏了聚合**，跟踪页还是旧数；现已补 fetch_stock_track.py。
     为什么必须在拆仓之前：拆仓全靠 `pw-stock.json` / `linxing-stock.json` 判
     「哪个仓有货、能分几件」；用隔夜快照就会**按旧数拆仓** ⇒
     明明有货被判缺货，或按已卖掉的库存超卖。
 
-    两源各一个脚本，只读抓取、原地覆盖 json：
-      · 帕沃尔  scripts/goods/fetch_pw_stock.py     → temu-admin/public/data/pw-stock.json
-      · 恒信    scripts/goods/fetch_linxing_stock.py → temu-admin/public/data/linxing-stock.json
-    ★ 2026-11-12 用户令：抓完之后**把领星总库存面板重新上线发布**（第 4 个动作，
-      见 `_publish_panel`）—— 只落盘不发布，面板上看到的还是旧数。
+    ★★ 2026-12-02 用户令：「发货总链中更新库存面板**改用 temu-stock-track-panel 这个 skill**」。
+      以前这里是**自己拼三条命令**（fetch_pw_stock → fetch_linxing_stock → fetch_stock_track）
+      再单独调 `_publish_panel` 发布 —— 等于把 skill 的编排抄了一份，两边必然漂：
+      skill 一直在演进（`--skip-pw` / `--skip-linxing` / `--ledger-daily` / 发布前体检
+      「发布锁 + 可用内存 <1.2GB 就崩」），而这里的副本不知道这些。
+      ⇒ 抓数只调一个入口 `scripts/goods/run_stock_track_panel.py`（skill 的一条命令）。
+
+    ★ 为什么**必须带 `--no-publish`**（2026-12-02 与用户逐条核对过，别顺手去掉）：
+      skill 自带的发布是 `publish_admin.py --build --production`，**没有「当天只发一次」**；
+      而本链五店并发（各一个子进程），每个店的 `refresh_stock` 都会进这一步
+      ⇒ 五个 `pnpm build + wrangler deploy` 互相覆盖，线上那版成了「最后提交的那个」，
+      `generatedAt` 抖动，还白等几分钟。
+      `_publish_panel` 里才有：① 当天戳 `out/<日期>/panel_publish.json`（发过就 skip）；
+      ② 跨进程 `PANEL-PUB` 锁（`PANEL_LOCK_WAIT` 默认 600s），保证只有一家真发。
+      ⇒ 抓数归 skill，**发布归 `_publish_panel`**。两者是分工，不是重复。
+
+    ★ 另一个事实（2026-12-02 查明）：面板本来就有**专属定时任务**在保底发布
+      （`AutomationPanel-Refresh` 每天 07:55 / 13:05 / 19:05 直调 `panel_refresh.py`），
+      所以本链的发布价值是「让拆仓前这批数据**立刻**可见」，不是「保证上线」。
     """
-    srcs = [("帕沃尔", os.path.join(_WS, "scripts", "goods", "fetch_pw_stock.py")),
-            ("恒信领星", os.path.join(_WS, "scripts", "goods", "fetch_linxing_stock.py")),
-            # ★ 2026-11-06 补（用户追问「发货的第一步，更新系统的跟踪库存」）：
-            #   只抓两个源**不算**更新跟踪库存 —— 还要跑聚合脚本，
-            #   否则 temu-admin/public/data/stock-track.json（面板看的那个）仍是旧数。
-            #   顺序固定：两个源 → 聚合。
-            ("库存跟踪", os.path.join(_WS, "scripts", "goods", "fetch_stock_track.py"))]
-    # ★ 2026-12-02 用户令：「帕沃尔系统故障，**只更新领星的库存**，就继续跑后续」。
-    #   当天实测 `https://www.powerwarehouse.net/` 整站 404（登录页也是 404，DNS 解析到
-    #   47.114.151.12 正常）—— 不是我们这边的问题，是帕沃尔站点挂了。
-    #   以前 refresh_stock 是**结构性硬步骤** ⇒ 帕沃尔一挂，BHY/BEL/KLS 三家整店停链、
-    #   当天一单不发。这个代价明显不合理：帕沃尔库存只是拆仓依据之一，
-    #   有隔夜快照就能先拆，拆错的单会落到失败 sheet 交人工，比整店停摆好得多。
-    #   开关：`TEMU_SKIP_PW_STOCK=1` 显式跳过；或帕沃尔抓取**非 0 rc** 时自动降级为软失败
-    #   （恒信领星 + 聚合照常跑）。要回退"帕沃尔抓不到就停链"的老行为：`TEMU_STRICT_STOCK=1`。
     skip_pw = str(os.environ.get("TEMU_SKIP_PW_STOCK", "")).strip().lower() in ("1", "true", "yes")
     strict = str(os.environ.get("TEMU_STRICT_STOCK", "")).strip().lower() in ("1", "true", "yes")
+    panel = os.path.join(_WS, "scripts", "goods", "run_stock_track_panel.py")
+    if not os.path.exists(panel):
+        raise RuntimeError("找不到库存面板入口（temu-stock-track-panel skill）：%s" % panel)
+
+    out: dict = {}
     if skip_pw:
         log("   · 帕沃尔库存：按 TEMU_SKIP_PW_STOCK=1 **跳过**（沿用上一份快照）")
-    out = {}
-    for name, p in srcs:
-        if name == "帕沃尔" and skip_pw:
-            out[name] = "skipped (TEMU_SKIP_PW_STOCK=1)"
-            continue
-        if not os.path.exists(p):
-            raise RuntimeError("找不到库存脚本：%s" % p)
-        rc, tail = _run_py([p], log=log, timeout=1800)
+
+    def _run_panel(skip: bool) -> tuple:
+        args = [panel, "--no-publish"]          # ★ 发布交给 _publish_panel，见上面注释
+        if skip:
+            args.append("--skip-pw")
+        # skill 内部已逐步回显；给足超时（帕沃尔分页 + 领星 340 行 + 聚合）
+        return _run_py(args, log=log, timeout=3600)
+
+    rc, tail = _run_panel(skip_pw)
+    if rc != 0:
+        # 帕沃尔源失败时降级再跑一次（只刷领星），与 2026-12-02「帕沃尔挂只更新领星」口径一致
+        pw_failed = (not strict) and (not skip_pw) and bool(
+            re.search(r"pw-stock|帕沃尔|powerwarehouse", tail or "", re.I))
+        if pw_failed:
+            log("   ⚠ 帕沃尔库存抓取失败（面板 rc=%s）→ **降级重跑**：只更新领星库存，"
+                "拆仓沿用上一份帕沃尔快照" % rc)
+            out["帕沃尔"] = "FAILED(降级继续)"
+            rc, tail = _run_panel(True)
         if rc != 0:
-            # 帕沃尔源：默认降级（软失败），只有 strict 才硬停
-            if name == "帕沃尔" and not strict:
-                out[name] = "FAILED(降级继续) rc=%s %s" % (rc, (tail or "")[-160:].replace("\n", " "))
-                log("   ⚠ 帕沃尔库存抓取失败（rc=%s）→ **降级继续**（只更新领星库存，"
-                    "拆仓沿用上一份帕沃尔快照）" % rc)
-                log("     原因尾部：%s" % (tail or "")[-200:].replace("\n", " "))
-                continue
-            raise RuntimeError("%s 失败（rc=%s）：%s" % (name, rc, (tail or "")[-400:]))
-        lines = [x for x in (tail or "").strip().splitlines() if x.strip()]
-        out[name] = lines[-1][:130] if lines else "ok"
-        log("   %s：%s" % (name, out[name]))
-    # ④ 面板上线：三个源都落盘之后再做（不然发布出去的是旧数据）
+            # 三份数据一份都没落成 ⇒ 拆仓没有输入，属结构性失败（帕沃尔单源失败已被上面吸收）
+            raise RuntimeError("库存面板刷新失败（rc=%s）：%s" % (rc, (tail or "")[-400:]))
+        out.setdefault("帕沃尔", "skipped(降级)")
+    else:
+        out["帕沃尔"] = "ok" if not skip_pw else "skipped(TEMU_SKIP_PW_STOCK=1)"
+
+    # 从 skill 输出里摘几行关键结果留痕（它每步都打 rc 和行数）
+    for ln in [x for x in (tail or "").strip().splitlines() if x.strip()][-6:]:
+        log("   " + ln[:170])
+    out["面板数据"] = "三份 json 已刷新（run_stock_track_panel --no-publish）"
+    # ④ 面板上线：数据落盘之后再做；是否真发由 _publish_panel 判断（当天戳 + PANEL-PUB 锁）
     out["面板发布"] = _publish_panel(ctx.get("store") or "", log)
     return {"stock": out}
 
