@@ -322,21 +322,30 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
             if over and used > 0:
                 # ① 减半：每家店先砍到 ceil(线上/2)
                 half = {s: int(math.ceil(int(members[s].get("now") or 0) / 2.0)) for s in order}
-                # ② 池子按「这个尺码的全渠道日均」排名分配（同一个 key 里日均是共享的），
-                #    所以这里只需把 pool 分给各店：按各店 减半后 的占比切，池子为 0 就都没份
+                # ② 按「每个店铺 · 这个款·套系·尺码 的 7 天日均」排名分配池子
+                #    （用户 2026-12-02 明确：不是按线上量占比，是按这个店这个码卖得多快）
+                #    日均 = store_daily（本店该码的 7 天日均）；没销量的店日均=0 → 排最后
+                dl = {s: max(0.0, _get_daily(members[s])) for s in order}
                 left = int(pool)
-                tot_half = sum(half.values()) or 1
-                raw = {s: left * half[s] / tot_half for s in order}
+                tot_w = sum(dl.values())
+                if tot_w <= 0:
+                    # 都没销量：退回按减半后的量占比（保底不乱清）
+                    tot_w = sum(half.values()) or 1
+                    dl = {s: float(half[s] or (tot_w / max(1, len(order)))) for s in order}
+                raw = {s: left * dl[s] / tot_w for s in order}
                 quota_over = {s: int(math.floor(raw[s])) for s in order}
                 rem = left - sum(quota_over.values())
-                for s in sorted(order, key=lambda x: -(raw[x] - math.floor(raw[x]))):
+                for s in sorted(order, key=lambda x: (-(dl[x]), -(raw[x] - math.floor(raw[x])))):
                     if rem <= 0:
                         break
                     quota_over[s] += 1
                     rem -= 1
-                # ③ 目标 = min(减半值, 池子份额)；份额为 0 → 清空
+                # ③ 目标 = min(减半值, 日均份额)；日均=0 的店分不到 → 清空
                 for s in order:
-                    quota_over[s] = min(half[s], quota_over.get(s, 0))
+                    if dl[s] <= 0:
+                        quota_over[s] = 0
+                    else:
+                        quota_over[s] = min(half[s], quota_over.get(s, 0))
             for s in order:
                 row = members[s]
                 now_i = int(row.get("now") or 0)
