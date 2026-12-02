@@ -842,12 +842,23 @@ def _shein_subject(store: str) -> str:
 AUTO_WHITELIST_ENV = "SHEIN_AUTO_WHITELIST"
 
 
-def _auto_whitelist_current_ip(log=print) -> bool:
-    """调 `shein_whitelist.py add` 把**当前出口 IP** 加白（幂等，不加网段）。
+def _auto_whitelist_current_ip(log=print, subject: str = "") -> bool:
+    """调 `shein_whitelist.py add --account <主体>` 把**当前出口 IP** 加白（幂等，不加网段）。
 
     为什么只加单 IP、不加网段：平台硬约束「白名单覆盖 IP 总数 < 300」，一个 /24 就吃掉 256 个名额，
     加哪条网段必须人来定（见 TASK-DOC「出口 IP 经常变怎么治」）。这里只做**自愈**：
     今天的出口 IP 没加白 → 现在就加，别让整条发货链因为一个 IP 停摆。
+
+    ★★ 2026-12-02（用户令「修复 SHEIN 店铺每个店铺对应主体的 IP 白名单问题」）：
+      这里原来**不传 `--account`** ⇒ `shein_whitelist.py` 退回默认账号
+      （`shein_openapi_portal.account` = TELALEO 那套 442746990@qq.com）。
+      而 **IP 白名单是按应用分开的**：BD / BAN / BE 各自挂在不同的开放平台账号下
+      （saingo703@126.com / 15112764010@163.com / miaoguangliang414@gmail.com）。
+      ⇒ 自愈把 IP 加到了 TELALEO 的白名单里，BD/BAN/BE 照旧 401 openapi00002，
+      而日志还写「白名单自愈 ✅ 全部已在白名单」—— **假成功**，比不修更坏。
+      实测 2026-12-02：出口 116.4.96.170，TELALEO code=0，BD/BAN/BE 全是
+      `IP is not in the whitelist: 116.4.96.170`。
+      现在必须由调用方带上本店的主体（`_shein_subject(store)`），按主体加白。
     """
     if str(os.environ.get(AUTO_WHITELIST_ENV, "1")).strip().lower() in ("0", "false", "no"):
         log("   · 自动加白已关（%s=0）" % AUTO_WHITELIST_ENV)
@@ -856,13 +867,24 @@ def _auto_whitelist_current_ip(log=print) -> bool:
     if not os.path.exists(script):
         log("   · 找不到 shein_whitelist.py，无法自动加白")
         return False
-    log("   · 出口 IP 不在白名单 → 自动登录开放平台把**当前出口 IP**加白（幂等）…")
-    rc, tail = _run_py([script, "add"], log=log, timeout=480)
+    subj = str(subject or "").strip()
+    args = [script, "add"]
+    if subj:
+        args += ["--account", subj]
+        log("   · 出口 IP 不在白名单 → 登录**主体 %s 的开放平台账号**把当前出口 IP 加白（幂等）…"
+            % subj)
+    else:
+        # 没给主体时**不加**：加错账号是"看着成功、实际白改"，比明确报错更难查
+        log("   · 拿不到本店 SHEIN 主体（%s 未配 shein_subject）→ **不加白**："
+            "白名单按应用分开，加错账号等于白改。请先在 data/temu_buylabel.json 里补 "
+            "stores.%s.shein_subject" % (subject or "?", "?"))
+        return False
+    rc, tail = _run_py(args, log=log, timeout=480)
     out = tail or ""
     ok = rc == 0 and ("加白成功" in out or "已在白名单" in out)
     if not ok:
-        log("   · 自动加白没成（rc=%s）：%s" % (rc, out.strip().splitlines()[-1][:180]
-                                              if out.strip() else "无输出"))
+        last = out.strip().splitlines()[-1][:180] if out.strip() else "无输出"
+        log("   · 主体 %s 自动加白没成（rc=%s）：%s" % (subj or "?", rc, last))
     return ok
 
 
@@ -899,7 +921,8 @@ def _step_export_shein(ctx: dict, log=print) -> dict:
     if rc != 0 or not os.path.exists(target):
         err_text = tail or ""
         if re.search(r"IP is not in the whitelist|openapi00002", err_text):
-            if _auto_whitelist_current_ip(log=log):
+            # ★ 2026-12-02：必须带本店主体 —— 白名单按应用分开，加错账号等于白改
+            if _auto_whitelist_current_ip(log=log, subject=subj):
                 log("   · 加白完成 → 原地重试导表一次")
                 rc, tail = _run_py(args, log=log, timeout=1800)
                 lines = [x for x in (tail or "").strip().splitlines() if x.strip()]
@@ -1374,7 +1397,8 @@ def step_label_shein(ctx: dict, log=print) -> dict:
     # ★ 2026-11-15：出口 IP 在导表之后又漂了（家宽拨号/双 WAN 轮换）同样会打在这步上。
     #   买面单被 `openapi00002` 打回的请求是**网关层未受理**，补白后重跑不会重复下单。
     if rc != 0 and re.search(r"IP is not in the whitelist|openapi00002", tail or ""):
-        if _auto_whitelist_current_ip(log=log):
+        # ★ 2026-12-02：同上，必须按本店主体加白
+        if _auto_whitelist_current_ip(log=log, subject=_shein_subject(store)):
             log("   · 加白完成 → 原地重试买面单一次")
             rc, tail = _run_py(args, log=log, timeout=3600)
             lines = [x for x in (tail or "").strip().splitlines() if x.strip()]
