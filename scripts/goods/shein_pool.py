@@ -314,19 +314,19 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
             remaining = max(0.0, pool - used)
             over = used > pool
             if over:
-                # 用户 2026-12-02：都已经超过池子库存，还「不动」就是超卖。
-                # 超池时**地板不生效**（池子都不够，凑地板只会继续超挂）：
-                #   各店配额 = 按现有占比把池子切开，目标 = min(线上, 配额)；
-                #   分不到的店清 0。合计必然 ≤ 池子。
-                notes.append("⚠ 线上合计 %d 件 > 池子 %g 件 → 按池子配额降到可发量（地板不生效）"
-                             % (used, pool))
+                # 用户 2026-12-02：一旦线上合计超过池子库存 **立即减半**，再按尺码日均销量排名
+                # 分配池子（卖得快的码优先拿），拿不到的码**直接清 0**。
+                notes.append("⚠ 线上合计 %d 件 > 池子 %g 件 → 先减半(每店 ceil(线上/2))，"
+                             "再按尺码日均降序分配池子，分不到的清 0" % (used, pool))
             quota_over: dict = {}
             if over and used > 0:
-                acc = {s: int(members[s].get("now") or 0) for s in order}
-                tot_now = sum(acc.values()) or 1
+                # ① 减半：每家店先砍到 ceil(线上/2)
+                half = {s: int(math.ceil(int(members[s].get("now") or 0) / 2.0)) for s in order}
+                # ② 池子按「这个尺码的全渠道日均」排名分配（同一个 key 里日均是共享的），
+                #    所以这里只需把 pool 分给各店：按各店 减半后 的占比切，池子为 0 就都没份
                 left = int(pool)
-                # 先按现有占比切，余数补到占比最大的店
-                raw = {s: left * acc[s] / tot_now for s in order}
+                tot_half = sum(half.values()) or 1
+                raw = {s: left * half[s] / tot_half for s in order}
                 quota_over = {s: int(math.floor(raw[s])) for s in order}
                 rem = left - sum(quota_over.values())
                 for s in sorted(order, key=lambda x: -(raw[x] - math.floor(raw[x]))):
@@ -334,6 +334,9 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                         break
                     quota_over[s] += 1
                     rem -= 1
+                # ③ 目标 = min(减半值, 池子份额)；份额为 0 → 清空
+                for s in order:
+                    quota_over[s] = min(half[s], quota_over.get(s, 0))
             for s in order:
                 row = members[s]
                 now_i = int(row.get("now") or 0)
@@ -361,12 +364,14 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                         % (int(pool), now_i, cap), mode)
                     continue
                 if over:
-                    # 超池：地板**不生效**，只挂「分到的池子份额」，且不超过线上现值
+                    # 超池：地板**不生效**；先减半，再按池子份额，分不到就清 0
                     q = int(quota_over.get(s, 0))
                     t = min(now_i, q)
-                    put(s, row, t, _action(t, now_i),
-                        "线上合计%d件>池子%d件 → 按配额降到%d（可用%d）"
-                        % (used, pool, t, q), mode)
+                    note = ("线上合计%d件>池子%d件 → 减半后按池子分配，%s"
+                            % (used, pool,
+                               "清空" if t <= 0 else "挂%d件（减半%d/份额%d）"
+                               % (t, int(math.ceil(now_i / 2.0)), q)))
+                    put(s, row, t, _action(t, now_i), note, mode)
                     continue
                 if want <= now_i:
                     # 已达/超过目标：不动（历史挂多的不回收）
