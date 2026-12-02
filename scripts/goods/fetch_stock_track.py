@@ -1129,6 +1129,10 @@ def main(argv=None) -> int:
     ap.add_argument("--no-linxing", action="store_true",
                     help="跳过领星全仓总库存（排障用；正常路径不要加，否则总库存列为空）")
     ap.add_argument("--print", dest="do_print", action="store_true")
+    # ★ 2026-12-02：--source nine/ten 单源重抓时，默认会**覆盖掉**另一部（payload 只带本次的源）。
+    #   夜班只重抓九部就必须带这个开关，否则十部凭空消失（实测过）。
+    ap.add_argument("--keep-others", action="store_true",
+                    help="单源重抓时保留磁盘上另一部的既有数据（--source nine 时保住十部）")
     args = ap.parse_args(argv)
 
     # 只有傍晚那一班（≥16:50）才值得等；手动补跑 / 排障都只想拿当前版本。
@@ -1250,6 +1254,30 @@ def main(argv=None) -> int:
     if not sources:
         print("[stock-track] 两个源都没抓到数据，退出")
         return 2 if failures else 3
+
+    # ★★ 2026-12-02（用户令「TEMU-Stock-LX-Evening 取消刷新领星改成更新九部面板数据」）：
+    #   原来 payload 只用**本次抓的** sources 覆盖写盘 ⇒ `--source nine` 一跑，
+    #   磁盘上那份十部就被抹掉了（实测：sources 只剩 nine，十部 115 行凭空消失）。
+    #   夜班只想重抓九部，不能顺手把十部删掉 ⇒ 加 `--keep-others`：
+    #   把磁盘上已有、本次没重抓的源**原样搬过来**。
+    #   为什么不让调用方自己拼 json：样式/字段口径随时会变，搬字节最不容易错；
+    #   而且保留的那份自带 generatedAt/stale，页面能自己说明"这是几点的数"。
+    if getattr(args, "keep_others", False):
+        try:
+            prev = json.loads(PUBLIC_JSON.read_text(encoding="utf-8"))
+            prev_src = prev.get("sources") or {}
+            for _k, _v in prev_src.items():
+                if _k not in sources and isinstance(_v, dict) and _v.get("styles"):
+                    sources[_k] = _v
+                    print("    保留上次的 %s（%d 行，生成于 %s）"
+                          % (_k, sum(len(x.get("rows") or []) for st in _v["styles"]
+                                     for x in st.get("variants") or []),
+                             str(_v.get("generatedAt") or prev.get("generatedAt") or "-")))
+        except FileNotFoundError:
+            print("    --keep-others：磁盘上还没有上一份，跳过保留")
+        except Exception as e:  # noqa: BLE001
+            # 保留失败不该让本次抓到的数据也发不出去
+            print("  !! --keep-others 读取上一份失败（本次数据照常写盘）：%s" % str(e)[:160])
 
     payload = {
         "generatedAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
