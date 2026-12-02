@@ -142,6 +142,10 @@ def main(argv=None) -> int:
     ap.add_argument("--ledger-daily", action="store_true",
                     help="强制按最新台账重算 3/7/14 天日均（平时换文件会自动重算）")
     ap.add_argument("--no-publish", action="store_true", help="只抓数据，不部署")
+    ap.add_argument("--skip-track", action="store_true",
+                    help="不抓九部/十部（stock-track.json 保持原样）。"
+                         "SHEIN 库存 pipeline 用它：只要帕沃尔+领星最新、面板发布一次，"
+                         "九部/十部有 TEMU-Stock-Track-Daily 自己的节奏，别重复抓")
     ap.add_argument("--status", action="store_true", help="只看三份 JSON 的新鲜度")
     args = ap.parse_args(argv)
 
@@ -171,10 +175,14 @@ def main(argv=None) -> int:
         log("→ 跳过领星抓取")
 
     # 十部/九部必须重跑：它要读最新的 pw-stock / linxing-stock
-    rc, _ = run([PY, "-X", "utf8", str(ROOT / "scripts" / "goods" / "fetch_stock_track.py"),
-                 "--source", "all"], "九部 + 十部")
-    if rc != 0:
-        fails.append("stock-track(rc=%d)" % rc)
+    # （--skip-track 时保持原样：那两个板块有自己的定时任务 TEMU-Stock-Track-Daily）
+    if args.skip_track:
+        log("→ 跳过九部/十部抓取（stock-track.json 保持原样）")
+    else:
+        rc, _ = run([PY, "-X", "utf8", str(ROOT / "scripts" / "goods" / "fetch_stock_track.py"),
+                     "--source", "all"], "九部 + 十部")
+        if rc != 0:
+            fails.append("stock-track(rc=%d)" % rc)
 
     if args.no_publish:
         log("--no-publish：不发布")

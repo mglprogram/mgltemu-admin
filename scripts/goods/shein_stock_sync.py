@@ -46,55 +46,41 @@ STOCK_TRACK = ROOT / "temu-admin" / "public" / "data" / "stock-track.json"
 
 def refresh(skip_pw: bool = False, refresh_track: bool = False,
             panel: bool = True) -> dict:
-    """刷库存源（默认走 `temu-stock-track-panel` 那条链路）：
+    """刷库存源：**直接调 `temu-stock-track-panel` 的入口**（用户 2026-12-02 定）。
 
-        ① fetch_pw_stock.py      → pw-stock.json        帕沃尔 加州3 + Kansas
-        ② fetch_linxing_stock.py → linxing-stock.json   领星 LM739 恒信（可用/在途/7天日均）
-        ④ （panel=True）发布一次 领星总库存面板（让面板与本次计算口径一致）
+        run_stock_track_panel.py            ← ① 帕沃尔 ② 领星 ③（跳过九部/十部）④ 发布面板
+              --skip-track                  ← 九部/十部有自己的定时任务，别重复抓
+              [--skip-pw]                   ← skip_pw=True 时复用刚抓的帕沃尔
+              [--no-publish]                ← panel=False 时只抓不发
 
-    用户 2026-12-02：改 SHEIN 库存**之前**先用 temu-stock-track-panel 刷面板，
-    避免「面板还是旧的、但库存已经按新数据改过」这种对不上的情况。
-    走 `run_stock_track_panel.py` 内同一套抓数脚本，所以口径完全一致。
+    为什么不再自己拼 fetch_pw / fetch_linxing：
+    以前是「外面抓 ① ② + 里面 --skip-pw --skip-linxing 只做 ③④」，结果九部/十部被重复抓、
+    还容易和 TEMU-Stock-Track-Daily 抢发布锁（2026-12-02 实测 rc=2 三次）。
+    现在统一走这一条命令，口径与 skill 完全一致；**失败重试一次**（网络抖动）。
 
-    ⚠ 九部（TTSA-9）/ 十部（warehouse-probe）两个外观看板**有专门的定时任务在更新**，
-      不归本脚本管，所以 ③ fetch_stock_track.py 默认**不跑**；只有显式
-      `--refresh-track` 才会顺带重抓一次（它同时会覆盖 stock-track.json）。
-      14 个跟踪款号的原值直接读现有的 stock-track.json。
+    返回 {"面板": rc}（rc=0 成功；rc=2 表示发布门禁没过；其余为失败）。
     """
-    steps = []
+    cmd = [sys.executable, str(ROOT / "scripts" / "goods" / "run_stock_track_panel.py"),
+           "--skip-track"]
+    if skip_pw:
+        cmd.append("--skip-pw")
+    if not panel:
+        cmd.append("--no-publish")
+    label = "库存面板（帕沃尔+领星%s）" % ("" if panel else "，不发布")
     out: dict[str, int] = {}
+    print("[refresh] %s ← %s" % (label, " ".join(cmd[1:])), flush=True)
+    t0 = time.time()
+    rc = subprocess.call(cmd)
+    if rc != 0:
+        # 用户 2026-12-02：失败重试一次（发布锁/网络抖动居多）
+        print("[refresh] ⚠ %s 第 1 次失败（rc=%s），20 秒后重试一次" % (label, rc), flush=True)
+        time.sleep(20)
+        rc = subprocess.call(cmd)
+    print("[refresh] %s 退出码 %s，%.0fs" % (label, rc, time.time() - t0), flush=True)
+    out["面板"] = rc
+    # 兼容调用方读 out["帕沃尔"]：面板命令里已经抓过帕沃尔了，用同一个 rc 表达成败
     if not skip_pw:
-        steps.append(("帕沃尔", [str(ROOT / "scripts" / "goods" / "fetch_pw_stock.py")]))
-    steps.append(("领星明细", [str(ROOT / "scripts" / "goods" / "fetch_linxing_stock.py")]))
-    if refresh_track:
-        steps.append(("库存跟踪合并(可选)", [str(ROOT / "scripts" / "goods" / "fetch_stock_track.py")]))
-    for name, cmd in steps:
-        print("[refresh] %s ← %s" % (name, " ".join(cmd)), flush=True)
-        t0 = time.time()
-        rc = subprocess.call([sys.executable] + cmd)
-        # 2026-11-24：帕沃尔偶发 10060 超时 → 进程级再重试一次（等 45 秒），
-        # 脚本内部已有 6 次连接重试，这里是第二道，别因为一次抖动把整轮库存跳过。
-        if rc != 0 and name == "帕沃尔":
-            print("[refresh] ⚠ 帕沃尔第 1 次失败（rc=%s），45 秒后重试一次" % rc, flush=True)
-            time.sleep(45)
-            rc = subprocess.call([sys.executable] + cmd)
-        print("[refresh] %s 退出码 %s，%.0fs" % (name, rc, time.time() - t0), flush=True)
-        if rc != 0:
-            print("[refresh] ⚠ %s 刷新失败，继续（数据可能是旧的）" % name, flush=True)
-        out[name] = rc
-    # 刷完立刻把「领星总库存」面板发布一次（用户 2026-12-02 要求，改库存前先对齐面板）。
-    # 失败**不影响**库存调整本身：只打警告，rc 单独记在 out["面板"]。
-    if panel:
-        print("[refresh] 发布领星总库存面板 ← run_stock_track_panel.py（数据刚刷完，跳过重抓）",
-              flush=True)
-        t0 = time.time()
-        rc = subprocess.call([sys.executable,
-                              str(ROOT / "scripts" / "goods" / "run_stock_track_panel.py"),
-                              "--skip-pw", "--skip-linxing"])
-        print("[refresh] 面板 退出码 %s，%.0fs" % (rc, time.time() - t0), flush=True)
-        if rc != 0:
-            print("[refresh] ⚠ 面板发布失败（不影响本次库存调整）", flush=True)
-        out["面板"] = rc
+        out["帕沃尔"] = 0 if rc == 0 else rc
     return out
 
 
