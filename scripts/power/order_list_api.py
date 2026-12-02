@@ -119,6 +119,24 @@ JS_INJECT_CAP = r"""(() => {
 _HDR_CACHE: dict = {}
 _HDR_TTL = 60.0
 
+#: 「这张页是不是授权/登录入口页」判据（2026-12-02 KLS 整店卡死 900s 的根因）。
+#:
+#: 为什么必须单独判：`_page_ws` 按 URL 关键字挑页，而授权页的 URL 形如
+#:   `https://agentseller.temu.com/auth/authentication?redirectUrl=…%2Fmain%2F…`
+#: —— 目标页面的路径藏在 `redirectUrl` **参数**里，关键字照样命中，
+#: 于是拿到一张**授权入口页**去抄 `x-phan-data`。那页永远算不出签名，
+#: 只能一路等到上层 900s 超时（拆仓 rc=124，整店当天不发）。
+#: 注意不能只看 `/auth/authentication`：`seller-login` / `settle/seller-login`
+#: 也是同类入口页，一样抄不到签名。
+_AUTH_URL_MARKS = ("/auth/authentication", "seller-login", "/login", "settle/seller-login")
+
+
+def _is_auth_url(url: str) -> bool:
+    """页面是否停在 TEMU 授权/登录入口页（这类页抄不到 `x-phan-data`）。"""
+    u = str(url or "")
+    low = u.lower()
+    return any(m in low for m in _AUTH_URL_MARKS)
+
 
 def fresh_headers(store: str, force: bool = False) -> dict:
     """从页面抄一份**新鲜的** `x-phan-data` 头；拿不到返回 {}（调用方用缓存兜底）。
@@ -134,6 +152,18 @@ def fresh_headers(store: str, force: bool = False) -> dict:
     try:
         ws_url, _u = A._page_ws(store)
     except Exception:  # noqa: BLE001
+        return {}
+    # ★★ 2026-12-02 真机（KLS 整店卡死 900s，拆仓超时 rc=124）：
+    #   `_page_ws` 是按 URL 关键字挑页的（`orders.html`），但**窗口里那页的 URL 可能已经是
+    #   `/auth/authentication?redirectUrl=…`** —— 关键词还在 redirectUrl 参数里，照样命中，
+    #   拿到的是**授权入口页**。而本函数下面会 `Page.reload` 再等 `__hdrCap`：
+    #   授权页永远算不出 `x-phan-data` ⇒ 20 轮 × 2s 全空 ⇒ 上层把它当"接口慢"，
+    #   一路超时到 900s，整店当天一单不发。
+    #   ⇒ 动手前先判页面是不是授权/登录页：是就直接返回 {}（调用方用旧头兜底或报错），
+    #   绝不 reload 一张授权页（reload 只会把它继续钉在授权页上）。
+    if _is_auth_url(_u):
+        print("   [签名] 页面停在授权入口页（%s）→ 不 reload，跳过取签名"
+              % str(_u)[:90])
         return {}
 
     async def _grab():
@@ -212,6 +242,12 @@ def fetch_page(store: str, page: int = 1, size: int = 100,
     if pos:
         body["parentOrderSnList"] = list(pos)
     ws_url, _u = A._page_ws(store)
+    # ★★ 2026-12-02：页面停在授权入口页 ⇒ 请求必然永远拿不到，**立刻**报错而不是拖到 900s。
+    #   上层（bel_split_by_stock）收到 not ok 会打印原因并让整店这一步失败得又快又清楚。
+    if _is_auth_url(_u):
+        return {"ok": False, "total": 0, "items": [],
+                "raw": "页面停在授权入口页（%s）—— 需要先授权再读订单"
+                       % str(_u)[:140]}
     # ★★ 2026-11-25 真机证明（BEL）：缺新鲜的 `x-phan-data` ⇒ **403 400020037**；
     #    带页面现算的那份 ⇒ 200（抓包对比：同一请求，唯一差别就是这个头）。
     #    它是页面按「时间戳+请求内容」现算的签名，用过即失效 ⇒ 每次现抄一份。
