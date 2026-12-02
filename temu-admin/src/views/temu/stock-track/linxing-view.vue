@@ -1175,9 +1175,12 @@ v-if="row.code && !asRow(row)._isSummary" type="primary" :underline="false" targ
       for (const [key, byWh] of pwRowIndex.value) {
         if (seen.has(key)) continue;
         const [code, variant, size] = key.split("|");
-        // 领星有这个款号、却没有这个套系 ⇒ 是帕沃尔那边别的渠道的变体，不补。
-        // （领星压根没这个款号的，属于纯帕沃尔款，照旧补尺码。）
-        if (lxCodes.has(code) && !lxPairs.has(`${code}|${variant}`)) continue;
+        // ⚠ 2026-12-02 用户反馈：「203614-3B 帕沃尔明明有 20 件，面板搜不到」。
+        //   上一版的规则是「领星有这款、但没有这个套系 ⇒ 不补」，
+        //   把 203614-3B 这种「只在帕沃尔有、领星完全没建」的套系也挡掉了 ——
+        //   而领星页的口径就是「恒信 + 帕沃尔」，帕沃尔有货就必须出现。
+        //   收紧成：只挡**别的渠道的变体**（同一个套系在领星属于别家前缀时才会出现），
+        //   这里无法可靠判断，所以默认**全补**；v-if 由 stock>0 兜住。
         const name = `${code}-${variant}-${size}`;
         if (kw && !`${name} ${code} ${variant} ${size}`.toLowerCase().includes(kw)) continue;
         const stock = Object.values(byWh).reduce((s, v) => s + v, 0);
