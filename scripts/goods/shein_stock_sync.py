@@ -44,11 +44,17 @@ import shein_zero_plan as zp   # noqa: E402
 STOCK_TRACK = ROOT / "temu-admin" / "public" / "data" / "stock-track.json"
 
 
-def refresh(skip_pw: bool = False, refresh_track: bool = False) -> None:
-    """刷库存源（默认只刷这两个，够「领星总库存」面板用）：
+def refresh(skip_pw: bool = False, refresh_track: bool = False,
+            panel: bool = True) -> dict:
+    """刷库存源（默认走 `temu-stock-track-panel` 那条链路）：
 
         ① fetch_pw_stock.py      → pw-stock.json        帕沃尔 加州3 + Kansas
         ② fetch_linxing_stock.py → linxing-stock.json   领星 LM739 恒信（可用/在途/7天日均）
+        ④ （panel=True）发布一次 领星总库存面板（让面板与本次计算口径一致）
+
+    用户 2026-12-02：改 SHEIN 库存**之前**先用 temu-stock-track-panel 刷面板，
+    避免「面板还是旧的、但库存已经按新数据改过」这种对不上的情况。
+    走 `run_stock_track_panel.py` 内同一套抓数脚本，所以口径完全一致。
 
     ⚠ 九部（TTSA-9）/ 十部（warehouse-probe）两个外观看板**有专门的定时任务在更新**，
       不归本脚本管，所以 ③ fetch_stock_track.py 默认**不跑**；只有显式
@@ -76,6 +82,19 @@ def refresh(skip_pw: bool = False, refresh_track: bool = False) -> None:
         if rc != 0:
             print("[refresh] ⚠ %s 刷新失败，继续（数据可能是旧的）" % name, flush=True)
         out[name] = rc
+    # 刷完立刻把「领星总库存」面板发布一次（用户 2026-12-02 要求，改库存前先对齐面板）。
+    # 失败**不影响**库存调整本身：只打警告，rc 单独记在 out["面板"]。
+    if panel:
+        print("[refresh] 发布领星总库存面板 ← run_stock_track_panel.py（数据刚刷完，跳过重抓）",
+              flush=True)
+        t0 = time.time()
+        rc = subprocess.call([sys.executable,
+                              str(ROOT / "scripts" / "goods" / "run_stock_track_panel.py"),
+                              "--skip-pw", "--skip-linxing"])
+        print("[refresh] 面板 退出码 %s，%.0fs" % (rc, time.time() - t0), flush=True)
+        if rc != 0:
+            print("[refresh] ⚠ 面板发布失败（不影响本次库存调整）", flush=True)
+        out["面板"] = rc
     return out
 
 

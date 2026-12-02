@@ -314,8 +314,26 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
             remaining = max(0.0, pool - used)
             over = used > pool
             if over:
-                notes.append("⚠ 线上合计 %d 件 > 池子 %g 件（存量超出，本轮只加不减、不再加挂）"
+                # 用户 2026-12-02：都已经超过池子库存，还「不动」就是超卖。
+                # 超池时**地板不生效**（池子都不够，凑地板只会继续超挂）：
+                #   各店配额 = 按现有占比把池子切开，目标 = min(线上, 配额)；
+                #   分不到的店清 0。合计必然 ≤ 池子。
+                notes.append("⚠ 线上合计 %d 件 > 池子 %g 件 → 按池子配额降到可发量（地板不生效）"
                              % (used, pool))
+            quota_over: dict = {}
+            if over and used > 0:
+                acc = {s: int(members[s].get("now") or 0) for s in order}
+                tot_now = sum(acc.values()) or 1
+                left = int(pool)
+                # 先按现有占比切，余数补到占比最大的店
+                raw = {s: left * acc[s] / tot_now for s in order}
+                quota_over = {s: int(math.floor(raw[s])) for s in order}
+                rem = left - sum(quota_over.values())
+                for s in sorted(order, key=lambda x: -(raw[x] - math.floor(raw[x]))):
+                    if rem <= 0:
+                        break
+                    quota_over[s] += 1
+                    rem -= 1
             for s in order:
                 row = members[s]
                 now_i = int(row.get("now") or 0)
@@ -342,6 +360,14 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                         "新品/无销量超卖保护：组件只能支撑%d件（线上挂了%d件）→ 降到%d"
                         % (int(pool), now_i, cap), mode)
                     continue
+                if over:
+                    # 超池：地板**不生效**，只挂「分到的池子份额」，且不超过线上现值
+                    q = int(quota_over.get(s, 0))
+                    t = min(now_i, q)
+                    put(s, row, t, _action(t, now_i),
+                        "线上合计%d件>池子%d件 → 按配额降到%d（可用%d）"
+                        % (used, pool, t, q), mode)
+                    continue
                 if want <= now_i:
                     # 已达/超过目标：不动（历史挂多的不回收）
                     put(s, row, now_i, "不动", "已达目标（只加不减）", mode)
@@ -353,8 +379,6 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                 if add < want - now_i:
                     note = ("池子余量不足：需求%d+保底%d（地板%d） → 只补%d件"
                             % (int(demand), int(buf), fl, add))
-                if over:
-                    note = "线上合计已超池子 → 不追加"
                 remaining -= add
                 put(s, row, t, _action(t, now_i), note, mode)
 
