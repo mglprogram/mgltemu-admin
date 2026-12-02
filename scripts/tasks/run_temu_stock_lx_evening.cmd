@@ -8,9 +8,10 @@ REM
 REM  History:
 REM    2026-11-11  created: refresh the Lingxing total-stock
 REM                numbers once more in the evening.
-REM    2026-12-02  USER ORDER: "cancel refreshing Lingxing,
-REM                change it to updating the NINE-board data".
-REM                => step 2 now runs `--source nine` (was `all`).
+REM    2026-12-02  briefly switched to `--source nine` ("update the
+REM                nine board only"), then ROLLED BACK per user
+REM                order: refresh the ten board AND sync nine.
+REM                => both boards are refreshed again (--source all).
 REM
 REM  Why a separate task instead of a third run of
 REM  run_temu_stock_track.cmd:
@@ -19,19 +20,14 @@ REM      ~28 min of reference numbers), so a 20:30 start would
 REM      finish around 21:00 -- too late for an evening look;
 REM    * the evening only needs a light re-pull (~30 s).
 REM
-REM  What this task does now (two steps, ~30 s):
+REM  What this task does (two steps, ~30 s):
 REM    1) fetch_linxing_stock.py  -- LM739 detail -> linxing-stock.json
-REM       KEPT ON PURPOSE even though the user said "cancel
-REM       Lingxing": the TEN board is generated FROM Lingxing
-REM       (build_ten_from_linxing), and the page's "total stock"
-REM       column is Lingxing-only. Dropping it would blank both.
-REM       The user chose "nine-board only, keep Lingxing as the
-REM       data source for ten" after being shown this trade-off.
-REM    2) fetch_stock_track.py --source nine
-REM       Re-pulls the NINE board only. TEN is still rebuilt
-REM       from the Lingxing data fetched in step 1 (that is how
-REM       build_ten_from_linxing works), so ten does not go stale
-REM       -- but we no longer do a full `--source all` re-grab.
+REM       Required: the TEN board is GENERATED from Lingxing
+REM       (build_ten_from_linxing) and the page's "total stock"
+REM       column is Lingxing-only.
+REM    2) fetch_stock_track.py --source all --keep-others
+REM       Re-pulls NINE from the TTSA-9 board and rebuilds TEN
+REM       from the Lingxing json of step 1. Both boards refreshed.
 REM
 REM  NOT run here on purpose: fetch_pw_stock.py (58 pages, ~2.5 min).
 REM  CA3 / Kansas keep their 17:30 numbers until tomorrow -- they are
@@ -70,24 +66,24 @@ echo [%date% %time%] linxing-stock start >> "%LOG%"
 set "RC_LX=%ERRORLEVEL%"
 echo [%date% %time%] linxing-stock end rc=%RC_LX% >> "%LOG%"
 
-REM ---- 2) re-pull the NINE board (2026-12-02 user order) ----
-REM Was --source all. Now only nine: the user asked for "update the
-REM nine-board data" instead of "refresh Lingxing". Ten is still
-REM rebuilt from the Lingxing json fetched in step 1 (that is what
-REM build_ten_from_linxing does), so nothing goes stale.
+REM ---- 2) refresh BOTH boards (nine + ten) ----
+REM 2026-12-02 final order (translated): roll back, i.e. update the ten
+REM board AND keep the nine board in sync.
+REM => --source all. Nine is re-pulled from the TTSA-9 board AND ten is
+REM    rebuilt from the Lingxing json fetched in step 1. Both boards get
+REM    their evening refresh; neither goes stale after 17:30.
 REM
-REM --keep-others IS MANDATORY here. Without it a single-source run
-REM OVERWRITES the whole file and the ten board disappears -- verified
-REM on 2026-12-02: `--source nine` alone left sources=[nine] only,
-REM ten's 115 rows vanished. With --keep-others the previous ten is
-REM carried over verbatim (it keeps its own generatedAt).
+REM --keep-others is harmless here (nothing is missing when source=all)
+REM but stays so a future switch back to a single source cannot silently
+REM wipe the other board -- verified 2026-12-02: `--source nine` alone
+REM left sources=[nine] only and ten's 115 rows vanished.
 REM
 REM No --wait-fresh: without it the script takes the board's current
 REM version immediately instead of polling up to 8 minutes.
-echo [%date% %time%] stock-track nine start >> "%LOG%"
-"%PY%" -X utf8 "%WORKDIR%\scripts\goods\fetch_stock_track.py" --source nine --keep-others >> "%LOG%" 2>&1
+echo [%date% %time%] stock-track all start >> "%LOG%"
+"%PY%" -X utf8 "%WORKDIR%\scripts\goods\fetch_stock_track.py" --source all --keep-others >> "%LOG%" 2>&1
 set "RC_ST=%ERRORLEVEL%"
-echo [%date% %time%] stock-track nine end rc=%RC_ST% >> "%LOG%"
+echo [%date% %time%] stock-track all end rc=%RC_ST% >> "%LOG%"
 
 REM Both steps must succeed: a stale Lingxing number on the panel is
 REM exactly what this task exists to prevent.
