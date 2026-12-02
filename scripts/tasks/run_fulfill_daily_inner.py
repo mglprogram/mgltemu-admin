@@ -239,6 +239,42 @@ def _export_temu_once(store: str) -> tuple[int, str]:
     return 0, newest
 
 
+def _port_ready(win: str, wait_s: float = 180.0) -> bool:
+    """导出前先确认窗口**CDP 端口真的能探到**（进程在就一直等，不重开窗口）。
+
+    ★ 2026-12-02 真机：04:00 三家 TEMU 店**同一秒**报 `窗口 X 未开（自动开窗后仍无端口）`，
+      而 03:30 的 keepalive 刚把它们拉起来、08:55 手工探端口 0.5s 就有。
+      ⇒ 冷启动时浏览器进程在、调试端口还没监听；这时直接调导出脚本，
+      子进程里那套自愈同样探不到，整店当天就没表。在外层多等一轮最省事：
+      只读动作，晚几分钟出表 ≪ 整店缺表。
+    """
+    try:
+        sys.path.insert(0, POWER)
+        import ziniao_store as zs  # noqa: PLC0415
+    except Exception:  # noqa: BLE001
+        return True                      # 探针不可用时不拦，交给导出脚本自己的自愈
+    t0 = time.time()
+    if zs.probe_port_by_window(win):
+        return True
+    log("⚠ 窗口 %s 端口未就绪（进程=%s）⇒ 先等端口，不重开窗口"
+        % (win, zs.window_running(win)))
+    gone = 0
+    while time.time() - t0 < wait_s:
+        time.sleep(5)
+        if zs.probe_port_by_window(win):
+            log("   ✓ 端口就绪（等了 %.0fs）" % (time.time() - t0))
+            return True
+        if zs.window_running(win):
+            gone = 0
+            continue
+        gone += 1
+        if gone >= 3:
+            log("   ✗ 窗口 %s 进程已消失 → 交给导出脚本自愈（会重开窗口）" % win)
+            return False
+    log("   ✗ %.0fs 内端口仍未就绪 → 仍交给导出脚本（它还会再等/自愈）" % wait_s)
+    return False
+
+
 def run_store(store: str) -> dict:
     """一个店 → 一个子进程（＝该店的子代理）。返回该店结论。"""
     key = ALIAS.get(store, store)
@@ -250,7 +286,14 @@ def run_store(store: str) -> dict:
             "--agent", store, "--confirm", "--subdir-by-store", "--skip-notify"]
 
     if PLATFORM.get(store) == "TEMU":
+        _port_ready(WINDOWS.get(store, store))
         rc_e, xlsx = export_temu(key)
+        if rc_e != 0 or not xlsx:
+            # ★ 2026-12-02：端口没就绪是**环境问题**不是业务问题 —— 整店跳过太贵
+            #   （一天没表、下游全线缺数）。再给一次机会：先等窗口端口，重导一次。
+            if _port_ready(WINDOWS.get(store, store), wait_s=600.0):
+                log("↻ 端口已就绪，重导一次（只读动作）", store)
+                rc_e, xlsx = export_temu(key)
         if rc_e != 0 or not xlsx:
             log("✗ 导出失败（rc=%s）→ 本店跳过" % rc_e, store)
             return {"store": store, "ok": False, "stage": "export",

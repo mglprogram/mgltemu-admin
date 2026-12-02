@@ -744,12 +744,34 @@ def step_refresh_stock(ctx: dict, log=print) -> dict:
             #   否则 temu-admin/public/data/stock-track.json（面板看的那个）仍是旧数。
             #   顺序固定：两个源 → 聚合。
             ("库存跟踪", os.path.join(_WS, "scripts", "goods", "fetch_stock_track.py"))]
+    # ★ 2026-12-02 用户令：「帕沃尔系统故障，**只更新领星的库存**，就继续跑后续」。
+    #   当天实测 `https://www.powerwarehouse.net/` 整站 404（登录页也是 404，DNS 解析到
+    #   47.114.151.12 正常）—— 不是我们这边的问题，是帕沃尔站点挂了。
+    #   以前 refresh_stock 是**结构性硬步骤** ⇒ 帕沃尔一挂，BHY/BEL/KLS 三家整店停链、
+    #   当天一单不发。这个代价明显不合理：帕沃尔库存只是拆仓依据之一，
+    #   有隔夜快照就能先拆，拆错的单会落到失败 sheet 交人工，比整店停摆好得多。
+    #   开关：`TEMU_SKIP_PW_STOCK=1` 显式跳过；或帕沃尔抓取**非 0 rc** 时自动降级为软失败
+    #   （恒信领星 + 聚合照常跑）。要回退"帕沃尔抓不到就停链"的老行为：`TEMU_STRICT_STOCK=1`。
+    skip_pw = str(os.environ.get("TEMU_SKIP_PW_STOCK", "")).strip().lower() in ("1", "true", "yes")
+    strict = str(os.environ.get("TEMU_STRICT_STOCK", "")).strip().lower() in ("1", "true", "yes")
+    if skip_pw:
+        log("   · 帕沃尔库存：按 TEMU_SKIP_PW_STOCK=1 **跳过**（沿用上一份快照）")
     out = {}
     for name, p in srcs:
+        if name == "帕沃尔" and skip_pw:
+            out[name] = "skipped (TEMU_SKIP_PW_STOCK=1)"
+            continue
         if not os.path.exists(p):
             raise RuntimeError("找不到库存脚本：%s" % p)
         rc, tail = _run_py([p], log=log, timeout=1800)
         if rc != 0:
+            # 帕沃尔源：默认降级（软失败），只有 strict 才硬停
+            if name == "帕沃尔" and not strict:
+                out[name] = "FAILED(降级继续) rc=%s %s" % (rc, (tail or "")[-160:].replace("\n", " "))
+                log("   ⚠ 帕沃尔库存抓取失败（rc=%s）→ **降级继续**（只更新领星库存，"
+                    "拆仓沿用上一份帕沃尔快照）" % rc)
+                log("     原因尾部：%s" % (tail or "")[-200:].replace("\n", " "))
+                continue
             raise RuntimeError("%s 失败（rc=%s）：%s" % (name, rc, (tail or "")[-400:]))
         lines = [x for x in (tail or "").strip().splitlines() if x.strip()]
         out[name] = lines[-1][:130] if lines else "ok"

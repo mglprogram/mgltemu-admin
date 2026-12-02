@@ -57,6 +57,20 @@ def _entry(store: str) -> dict:
     return {}
 
 
+#: 窗口「进程在、端口没就绪」时等多久（秒）。
+#:
+#: ★ 2026-12-02 真机：03:30 keepalive 三家店**全部**报「还在但端口未就绪 → 90s 内没有端口」，
+#:   紧接着 04:00 发货任务报「窗口未开（自动开窗后仍无端口）」⇒ BHY/BEL/KLS 三家整天没表。
+#:   当天 08:55 手工探同样的窗口，端口 0.5s 就探到（59582/64806/49637）。
+#:   ⇒ 不是窗口坏了，是**凌晨冷启动**（03:30 紫鸟刚被拉起、浏览器还在加载配置与扩展）
+#:   远超 90s。这个等待必须是「有上限的耐心」而不是 90 秒的硬时限：
+#:   等到端口出现为止，只要进程还在就继续等；只有进程消失才放弃（重开窗口会杀用户页面，
+#:   所以这里绝不主动重开）。
+PORT_WAIT_S = float(os.environ.get("TEMU_WIN_PORT_WAIT", "300"))
+#: 判定「进程已经没了」的连续次数（避免一次探测抖动就把还活着的窗口判死）。
+_GONE_STRIKES = 3
+
+
 def _ensure_window(store: str) -> int:
     """窗口没开就自动开；返回端口（失败 0）。窗口开着**不重开**。"""
     import ziniao_store as zs  # noqa: PLC0415
@@ -67,7 +81,7 @@ def _ensure_window(store: str) -> int:
         print("[窗] %s 已在运行（端口 %s）" % (win, port))
         return int(port)
     if zs.window_running(win):
-        print("[窗] %s 还在但端口未就绪 → 只等不重开" % win)
+        print("[窗] %s 还在但端口未就绪 → 只等不重开（上限 %.0fs）" % (win, PORT_WAIT_S))
     else:
         sid = str(e.get("ziniao_window_store_id") or "")
         if not sid:
@@ -79,13 +93,22 @@ def _ensure_window(store: str) -> int:
         except Exception as ex:  # noqa: BLE001
             print("[窗] 开窗失败：%s" % str(ex)[:120])
     t0 = time.time()
-    while time.time() - t0 < 90:
+    gone = 0
+    while time.time() - t0 < PORT_WAIT_S:
         time.sleep(3)
         port = zs.probe_port_by_window(win)
         if port:
-            print("[窗] %s 就绪（端口 %s）" % (win, port))
+            print("[窗] %s 就绪（端口 %s，等了 %.0fs）" % (win, port, time.time() - t0))
             return int(port)
-    print("[窗] %s 90s 内没有端口" % win)
+        # 进程还在就继续等：冷启动慢不是故障
+        if zs.window_running(win):
+            gone = 0
+            continue
+        gone += 1
+        if gone >= _GONE_STRIKES:
+            print("[窗] %s 进程已消失（%d 次探测都没有）→ 放弃本店" % (win, gone))
+            return 0
+    print("[窗] %s %.0fs 内没有端口（进程仍在=%s）" % (win, PORT_WAIT_S, zs.window_running(win)))
     return 0
 
 

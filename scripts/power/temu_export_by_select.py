@@ -123,33 +123,60 @@ def _window_store_id(win: str) -> str:
     return ""
 
 
+#: 窗口「进程在、端口没就绪」时等多久（秒），可用 `TEMU_WIN_PORT_WAIT` 覆盖。
+#:
+#: ★ 2026-12-02 真机：04:00 发货任务 BHY/BEL/KLS 三家店**同时**报
+#:   `RuntimeError: 窗口 TM-BHY-YJF 未开（自动开窗后仍无端口；确认紫鸟客户端已启动）`
+#:   —— 而窗口进程其实都在（03:30 keepalive 刚把它们拉起来），08:55 手工探端口 0.5s 就有。
+#:   ⇒ 90s 的硬时限撞上了**凌晨冷启动**：03:30 紫鸟被拉起后浏览器加载配置/扩展远超 90 秒，
+#:   端口迟迟不监听。这里改成「进程还在就一直等，只有进程消失才放弃」：
+#:   等慢一点只是晚几分钟出表，判成失败则是整店当天没表，代价差太多。
+PORT_WAIT_S = float(os.environ.get("TEMU_WIN_PORT_WAIT", "300"))
+#: 判定「进程已经没了」的连续次数（防一次探测抖动把活着的窗口判死）。
+_GONE_STRIKES = 3
+
+
 def _auto_open_window(win: str, log=print) -> int:
-    """窗口没开就自动开窗并重探端口（≤90s）；成功返回端口，失败 0。
+    """窗口没开就自动开窗并重探端口（≤PORT_WAIT_S）；成功返回端口，失败 0。
 
     ★ 2026-11-15 真机：`TEMU-Fulfill-Daily` 04:00 那轮 BEL 报
       `RuntimeError: 窗口 TM-BEL-MGL 未开` ⇒ 整店跳过导出、当天 BEL 没表。
       别的入口（`run_temu_buylabel.py`）早有「自动开窗」兜底，导出这条路**漏了**。
     ★ 「窗口还在就别开」：开窗会把用户已打开的页面全杀掉；端口没就绪就只等。
+    ★ 2026-12-02：等待判据从"90s 硬时限"改成"进程还在就继续等"（见 PORT_WAIT_S）。
     """
     import ziniao_store as zs  # noqa: PLC0415
     if zs.window_running(win):
-        log("   [窗] 窗口 %s 还在（端口还没就绪）→ 只等，不重开" % win)
+        log("   [窗] 窗口 %s 还在（端口还没就绪）→ 只等，不重开（上限 %.0fs）"
+            % (win, PORT_WAIT_S))
     else:
         sid = _window_store_id(win)
         if not sid:
             log("   [窗] 未探测到窗口 %s，且取不到 storeId → 无法自动开窗" % win)
             return 0
-        log("   [窗] 未探测到窗口 %s → 自动开窗后重探端口（≤90s）" % win)
+        log("   [窗] 未探测到窗口 %s → 自动开窗后重探端口（≤%.0fs）" % (win, PORT_WAIT_S))
         try:
             zs.open_store(sid)
         except Exception as ex:  # noqa: BLE001
             log("   [窗] 开窗失败：%s" % str(ex)[:120])
     t0 = time.time()
-    while time.time() - t0 < 90:
+    gone = 0
+    while time.time() - t0 < PORT_WAIT_S:
         time.sleep(3)
         port = zs.probe_port_by_window(win)
         if port:
+            if time.time() - t0 > 20:
+                log("   [窗] %s 端口就绪（等了 %.0fs）" % (win, time.time() - t0))
             return int(port)
+        if zs.window_running(win):      # 进程还在 → 冷启动慢，继续等
+            gone = 0
+            continue
+        gone += 1
+        if gone >= _GONE_STRIKES:
+            log("   [窗] %s 进程已消失（%d 次探测都没有）→ 放弃" % (win, gone))
+            return 0
+    log("   [窗] %s %.0fs 内没有端口（进程仍在=%s）"
+        % (win, PORT_WAIT_S, zs.window_running(win)))
     return 0
 
 
