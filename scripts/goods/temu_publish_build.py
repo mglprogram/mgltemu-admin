@@ -729,8 +729,13 @@ def build_draft_save_payload(
         errors.append("SKU extCode 重复（草稿会丢数据）: %s" % ", ".join(dup_sku[:10]))
 
     # 7) 尺码模板 ID
+    #    套装类目（classId=16，如 31932）`allowRange=false`，**不允许 createSizeSpec**
+    #    （报「尺码参数[衣长, 胸围全围, 袖长]暂不支持」），必须同时挂
+    #    「上衣表(classId=5) + 下装表(classId=6)」两张私有表 ⇒ 支持 size_template_ids 数组。
     size_tpl_ids: list[int] = []
-    if spec.get("size_template_id"):
+    if spec.get("size_template_ids"):
+        size_tpl_ids = [int(x) for x in (spec["size_template_ids"] or []) if int(x or 0) > 0]
+    elif spec.get("size_template_id"):
         size_tpl_ids = [int(spec["size_template_id"])]
     elif spec.get("size_template_name"):
         want_st = _norm(spec["size_template_name"])

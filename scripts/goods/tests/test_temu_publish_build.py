@@ -103,6 +103,19 @@ class TestTemuPublishBuild(unittest.TestCase):
         self.assertEqual(p["content"]["meta"]["elements"][0]["id"], 10002)
         self.assertNotIn("sizeSpecDataVO", p)
 
+    def test_size_template_ids_supports_dual_tables(self):
+        """套装类目必须挂「上衣表 + 下装表」两张：size_template_ids 数组要原样透传。"""
+        sp = copy.deepcopy(self.spec)
+        sp.pop("size_template_id", None)
+        sp["size_template_ids"] = [17595945918203, 17595945920004]
+        payload, errs, _ = pb.build_draft_save_payload(sp, self.schema)
+        self.assertEqual(errs, [])
+        self.assertEqual(payload["sizeTemplateIds"], [17595945918203, 17595945920004])
+        # showSizeTemplateIds 必须与 sizeTemplateIds 一致，否则后台不渲染
+        self.assertEqual(payload["showSizeTemplateIds"], [17595945918203, 17595945920004])
+        # 单值 sizeTemplateId 取第一张
+        self.assertEqual(payload["sizeTemplateId"], 17595945918203)
+
     def test_verify_readback_ok_and_mismatch(self):
         payload, _, _ = pb.build_draft_save_payload(self.spec, self.schema)
         # 回读结构与发送结构不同层：运费/站点嵌在 productSaleExtAttr 下

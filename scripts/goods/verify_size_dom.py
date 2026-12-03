@@ -14,7 +14,8 @@ import temu_publish_api as api
 import websockets
 
 DRAFT = int(sys.argv[1]) if len(sys.argv) > 1 else 41471051798
-PORT = 61407
+# 端口会随紫鸟窗口重启变化，支持第二个参数覆盖（默认沿用旧的 61407）
+PORT = int(sys.argv[2]) if len(sys.argv) > 2 else int(api.resolve_port("BHY"))
 
 
 def new_tab(url: str) -> dict:
