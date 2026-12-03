@@ -1,0 +1,2801 @@
+{
+ "store": "BHY",
+ "note": "来源：本地 spec + skc/pageQuery + sizespec/query；只读，不含凭证",
+ "count": 25,
+ "templates": {
+  "BHY-102105-9SetA": {
+   "ext_code": "BHY-102105-9SetA",
+   "group": null,
+   "spec_file": "out/102105-9SetA/spec_102105-9SetA.json",
+   "cat_id": 32249,
+   "category": null,
+   "title": "9 Pcs Mens Yoga Hoodies Long Sleeve Lightweight Breathable Quick Dry Workout Training Pullover Hooded Shirts",
+   "color": "混合色",
+   "size_template_ids": [],
+   "size_template_names": [],
+   "size_rows": {
+    "S": {
+     "衣长": "71",
+     "胸围": "100",
+     "袖长": "77.5"
+    },
+    "M": {
+     "衣长": "72.5",
+     "胸围": "108",
+     "袖长": "79"
+    },
+    "L": {
+     "衣长": "74",
+     "胸围": "116",
+     "袖长": "80.5"
+    },
+    "XL": {
+     "衣长": "75.5",
+     "胸围": "126",
+     "袖长": "82"
+    },
+    "XXL": {
+     "衣长": "77",
+     "胸围": "134",
+     "袖长": "83.5"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶）": 100
+    },
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "图案": "纯色",
+    "是否透明": "否",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "里衬成分": "聚酯纤维(涤纶)Polyester",
+    "领型": "连帽",
+    "袖长": "长袖",
+    "面料": "高弹",
+    "类型": "常规款",
+    "适用人群": "男士",
+    "季节": "四季",
+    "场景": [
+     "瑜伽",
+     "跑步",
+     "训练"
+    ],
+    "版型": "常规",
+    "细节": "无"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-102105-9SetA-S",
+     "price_usd": 69.99,
+     "weight_g": 420
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-102105-9SetA-M",
+     "price_usd": 69.99,
+     "weight_g": 450
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-102105-9SetA-L",
+     "price_usd": 69.99,
+     "weight_g": 480
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-102105-9SetA-XL",
+     "price_usd": 69.99,
+     "weight_g": 510
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-102105-9SetA-XXL",
+     "price_usd": 69.99,
+     "weight_g": 540
+    }
+   ],
+   "in_backend": false,
+   "product_id": null,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-102105-9SetB": {
+   "ext_code": "BHY-102105-9SetB",
+   "group": null,
+   "spec_file": "out/102105-9SetB/spec_102105-9SetB.json",
+   "cat_id": 32249,
+   "category": "运动与户外用品 > 健身、训练用品 > 瑜伽用品 > 服装 > 男士瑜伽服 > 连帽衫",
+   "title": "9 Pcs Mens Yoga Hoodies Long Sleeve Lightweight Breathable Quick Dry Workout Training Pullover Hooded Shirts",
+   "color": "混合色",
+   "size_template_ids": [
+    17595945752424
+   ],
+   "size_template_names": [
+    "102105"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "100",
+     "衣长": "71",
+     "袖长": "77.5"
+    },
+    "M": {
+     "胸围全围": "108",
+     "衣长": "72.5",
+     "袖长": "79"
+    },
+    "L": {
+     "胸围全围": "116",
+     "衣长": "74",
+     "袖长": "80.5"
+    },
+    "XL": {
+     "胸围全围": "126",
+     "衣长": "75.5",
+     "袖长": "82"
+    },
+    "XXL": {
+     "胸围全围": "134",
+     "衣长": "77",
+     "袖长": "83.5"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶）": 100
+    },
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "图案": "纯色",
+    "是否透明": "否",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "里衬成分": "聚酯纤维(涤纶)Polyester",
+    "领型": "连帽",
+    "袖长": "长袖",
+    "面料": "高弹",
+    "类型": "常规款",
+    "适用人群": "男士",
+    "季节": "四季",
+    "场景": [
+     "瑜伽",
+     "跑步",
+     "训练"
+    ],
+    "版型": "常规",
+    "细节": "无"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-102105-9SetB-S",
+     "price_usd": 69.99,
+     "weight_g": 420
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-102105-9SetB-M",
+     "price_usd": 69.99,
+     "weight_g": 450
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-102105-9SetB-L",
+     "price_usd": 69.99,
+     "weight_g": 480
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-102105-9SetB-XL",
+     "price_usd": 69.99,
+     "weight_g": 510
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-102105-9SetB-XXL",
+     "price_usd": 69.99,
+     "weight_g": 540
+    }
+   ],
+   "in_backend": true,
+   "product_id": 53539186922,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-102105-9SetC": {
+   "ext_code": "BHY-102105-9SetC",
+   "group": null,
+   "spec_file": "out/102105-9SetC/spec_102105-9SetC.json",
+   "cat_id": 32249,
+   "category": "运动与户外用品 > 健身、训练用品 > 瑜伽用品 > 服装 > 男士瑜伽服 > 连帽衫",
+   "title": "9 Pcs Mens Yoga Hoodies Long Sleeve Lightweight Breathable Quick Dry Workout Training Pullover Hooded Shirts",
+   "color": "混合色",
+   "size_template_ids": [
+    17595945752424
+   ],
+   "size_template_names": [
+    "102105"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "100",
+     "衣长": "71",
+     "袖长": "77.5"
+    },
+    "M": {
+     "胸围全围": "108",
+     "衣长": "72.5",
+     "袖长": "79"
+    },
+    "L": {
+     "胸围全围": "116",
+     "衣长": "74",
+     "袖长": "80.5"
+    },
+    "XL": {
+     "胸围全围": "126",
+     "衣长": "75.5",
+     "袖长": "82"
+    },
+    "XXL": {
+     "胸围全围": "134",
+     "衣长": "77",
+     "袖长": "83.5"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶）": 100
+    },
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "图案": "纯色",
+    "是否透明": "否",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "里衬成分": "聚酯纤维(涤纶)Polyester",
+    "领型": "连帽",
+    "袖长": "长袖",
+    "面料": "高弹",
+    "类型": "常规款",
+    "适用人群": "男士",
+    "季节": "四季",
+    "场景": [
+     "瑜伽",
+     "跑步",
+     "训练"
+    ],
+    "版型": "常规",
+    "细节": "无"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-102105-9SetC-S",
+     "price_usd": 69.99,
+     "weight_g": 420
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-102105-9SetC-M",
+     "price_usd": 69.99,
+     "weight_g": 450
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-102105-9SetC-L",
+     "price_usd": 69.99,
+     "weight_g": 480
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-102105-9SetC-XL",
+     "price_usd": 69.99,
+     "weight_g": 510
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-102105-9SetC-XXL",
+     "price_usd": 69.99,
+     "weight_g": 540
+    }
+   ],
+   "in_backend": true,
+   "product_id": 53539186922,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-102105-9SetD": {
+   "ext_code": "BHY-102105-9SetD",
+   "group": null,
+   "spec_file": "out/102105-9SetD/spec_102105-9SetD.json",
+   "cat_id": 32249,
+   "category": "运动与户外用品 > 健身、训练用品 > 瑜伽用品 > 服装 > 男士瑜伽服 > 连帽衫",
+   "title": "9 Pcs Mens Yoga Hoodies Long Sleeve Lightweight Breathable Quick Dry Workout Training Pullover Hooded Shirts",
+   "color": "混合色",
+   "size_template_ids": [
+    17595945752424
+   ],
+   "size_template_names": [
+    "102105"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "100",
+     "衣长": "71",
+     "袖长": "77.5"
+    },
+    "M": {
+     "胸围全围": "108",
+     "衣长": "72.5",
+     "袖长": "79"
+    },
+    "L": {
+     "胸围全围": "116",
+     "衣长": "74",
+     "袖长": "80.5"
+    },
+    "XL": {
+     "胸围全围": "126",
+     "衣长": "75.5",
+     "袖长": "82"
+    },
+    "XXL": {
+     "胸围全围": "134",
+     "衣长": "77",
+     "袖长": "83.5"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶）": 100
+    },
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "图案": "纯色",
+    "是否透明": "否",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "里衬成分": "聚酯纤维(涤纶)Polyester",
+    "领型": "连帽",
+    "袖长": "长袖",
+    "面料": "高弹",
+    "类型": "常规款",
+    "适用人群": "男士",
+    "季节": "四季",
+    "场景": [
+     "瑜伽",
+     "跑步",
+     "训练"
+    ],
+    "版型": "常规",
+    "细节": "无"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-102105-9SetD-S",
+     "price_usd": 69.99,
+     "weight_g": 420
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-102105-9SetD-M",
+     "price_usd": 69.99,
+     "weight_g": 450
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-102105-9SetD-L",
+     "price_usd": 69.99,
+     "weight_g": 480
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-102105-9SetD-XL",
+     "price_usd": 69.99,
+     "weight_g": 510
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-102105-9SetD-XXL",
+     "price_usd": 69.99,
+     "weight_g": 540
+    }
+   ],
+   "in_backend": true,
+   "product_id": 53539186922,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-102105-9SetE": {
+   "ext_code": "BHY-102105-9SetE",
+   "group": null,
+   "spec_file": "out/102105-9SetE/spec_102105-9SetE.json",
+   "cat_id": 32249,
+   "category": "运动与户外用品 > 健身、训练用品 > 瑜伽用品 > 服装 > 男士瑜伽服 > 连帽衫",
+   "title": "9 Pcs Mens Yoga Hoodies Long Sleeve Lightweight Breathable Quick Dry Workout Training Pullover Hooded Shirts",
+   "color": "混合色",
+   "size_template_ids": [
+    17595945752424
+   ],
+   "size_template_names": [
+    "102105"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "100",
+     "衣长": "71",
+     "袖长": "77.5"
+    },
+    "M": {
+     "胸围全围": "108",
+     "衣长": "72.5",
+     "袖长": "79"
+    },
+    "L": {
+     "胸围全围": "116",
+     "衣长": "74",
+     "袖长": "80.5"
+    },
+    "XL": {
+     "胸围全围": "126",
+     "衣长": "75.5",
+     "袖长": "82"
+    },
+    "XXL": {
+     "胸围全围": "134",
+     "衣长": "77",
+     "袖长": "83.5"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶）": 100
+    },
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "图案": "纯色",
+    "是否透明": "否",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "里衬成分": "聚酯纤维(涤纶)Polyester",
+    "领型": "连帽",
+    "袖长": "长袖",
+    "面料": "高弹",
+    "类型": "常规款",
+    "适用人群": "男士",
+    "季节": "四季",
+    "场景": [
+     "瑜伽",
+     "跑步",
+     "训练"
+    ],
+    "版型": "常规",
+    "细节": "无"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-102105-9SetE-S",
+     "price_usd": 69.99,
+     "weight_g": 420
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-102105-9SetE-M",
+     "price_usd": 69.99,
+     "weight_g": 450
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-102105-9SetE-L",
+     "price_usd": 69.99,
+     "weight_g": 480
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-102105-9SetE-XL",
+     "price_usd": 69.99,
+     "weight_g": 510
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-102105-9SetE-XXL",
+     "price_usd": 69.99,
+     "weight_g": 540
+    }
+   ],
+   "in_backend": true,
+   "product_id": 53539186922,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-102105-9SetF": {
+   "ext_code": "BHY-102105-9SetF",
+   "group": null,
+   "spec_file": "out/102105-9SetF/spec_102105-9SetF.json",
+   "cat_id": 32249,
+   "category": "运动与户外用品 > 健身、训练用品 > 瑜伽用品 > 服装 > 男士瑜伽服 > 连帽衫",
+   "title": "9 Pcs Mens Yoga Hoodies Long Sleeve Lightweight Breathable Quick Dry Workout Training Pullover Hooded Shirts",
+   "color": "混合色",
+   "size_template_ids": [
+    17595945752424
+   ],
+   "size_template_names": [
+    "102105"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "100",
+     "衣长": "71",
+     "袖长": "77.5"
+    },
+    "M": {
+     "胸围全围": "108",
+     "衣长": "72.5",
+     "袖长": "79"
+    },
+    "L": {
+     "胸围全围": "116",
+     "衣长": "74",
+     "袖长": "80.5"
+    },
+    "XL": {
+     "胸围全围": "126",
+     "衣长": "75.5",
+     "袖长": "82"
+    },
+    "XXL": {
+     "胸围全围": "134",
+     "衣长": "77",
+     "袖长": "83.5"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶）": 100
+    },
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "图案": "纯色",
+    "是否透明": "否",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "里衬成分": "聚酯纤维(涤纶)Polyester",
+    "领型": "连帽",
+    "袖长": "长袖",
+    "面料": "高弹",
+    "类型": "常规款",
+    "适用人群": "男士",
+    "季节": "四季",
+    "场景": [
+     "瑜伽",
+     "跑步",
+     "训练"
+    ],
+    "版型": "常规",
+    "细节": "无"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-102105-9SetF-S",
+     "price_usd": 69.99,
+     "weight_g": 420
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-102105-9SetF-M",
+     "price_usd": 69.99,
+     "weight_g": 450
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-102105-9SetF-L",
+     "price_usd": 69.99,
+     "weight_g": 480
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-102105-9SetF-XL",
+     "price_usd": 69.99,
+     "weight_g": 510
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-102105-9SetF-XXL",
+     "price_usd": 69.99,
+     "weight_g": 540
+    }
+   ],
+   "in_backend": true,
+   "product_id": 53539186922,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-202301-10SetA": {
+   "ext_code": "BHY-202301-10SetA",
+   "group": "BHY-202301-10SetA",
+   "spec_file": "out/202301-spu/spec_202301-10Set.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "10 Pcs Womens Crew Neck Short Sleeve T Shirts Breathable Quick Dry Lightweight Casual Workout Yoga Active Tops",
+   "color": "黑色",
+   "size_template_ids": [
+    17595938694909
+   ],
+   "size_template_names": [
+    "202301-private"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "96",
+     "衣长": "63",
+     "袖长": "16"
+    },
+    "M": {
+     "胸围全围": "100",
+     "衣长": "65",
+     "袖长": "17"
+    },
+    "L": {
+     "胸围全围": "104",
+     "衣长": "67",
+     "袖长": "18"
+    },
+    "XL": {
+     "胸围全围": "110",
+     "衣长": "69",
+     "袖长": "19"
+    },
+    "XXL": {
+     "胸围全围": "116",
+     "衣长": "71",
+     "袖长": "20"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "常规",
+    "长度": "常规款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-202301-10SetA-S",
+     "price_usd": 35.99,
+     "weight_g": 600
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-202301-10SetA-M",
+     "price_usd": 35.99,
+     "weight_g": 625
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-202301-10SetA-L",
+     "price_usd": 35.99,
+     "weight_g": 650
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-202301-10SetA-XL",
+     "price_usd": 35.99,
+     "weight_g": 675
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-202301-10SetA-XXL",
+     "price_usd": 35.99,
+     "weight_g": 700
+    }
+   ],
+   "in_backend": true,
+   "product_id": 57856369639,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-202301-10SetB": {
+   "ext_code": "BHY-202301-10SetB",
+   "group": "BHY-202301-10SetA",
+   "spec_file": "out/202301-spu/spec_202301-10Set.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "10 Pcs Womens Crew Neck Short Sleeve T Shirts Breathable Quick Dry Lightweight Casual Workout Yoga Active Tops",
+   "color": "酒红色",
+   "size_template_ids": [
+    17595938694909
+   ],
+   "size_template_names": [
+    "202301-private"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "96",
+     "衣长": "63",
+     "袖长": "16"
+    },
+    "M": {
+     "胸围全围": "100",
+     "衣长": "65",
+     "袖长": "17"
+    },
+    "L": {
+     "胸围全围": "104",
+     "衣长": "67",
+     "袖长": "18"
+    },
+    "XL": {
+     "胸围全围": "110",
+     "衣长": "69",
+     "袖长": "19"
+    },
+    "XXL": {
+     "胸围全围": "116",
+     "衣长": "71",
+     "袖长": "20"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "常规",
+    "长度": "常规款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-202301-10SetB-S",
+     "price_usd": 35.99,
+     "weight_g": 600
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-202301-10SetB-M",
+     "price_usd": 35.99,
+     "weight_g": 625
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-202301-10SetB-L",
+     "price_usd": 35.99,
+     "weight_g": 650
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-202301-10SetB-XL",
+     "price_usd": 35.99,
+     "weight_g": 675
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-202301-10SetB-XXL",
+     "price_usd": 35.99,
+     "weight_g": 700
+    }
+   ],
+   "in_backend": true,
+   "product_id": 57856369639,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-202301-10SetC": {
+   "ext_code": "BHY-202301-10SetC",
+   "group": "BHY-202301-10SetA",
+   "spec_file": "out/202301-spu/spec_202301-10Set.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "10 Pcs Womens Crew Neck Short Sleeve T Shirts Breathable Quick Dry Lightweight Casual Workout Yoga Active Tops",
+   "color": "浅蓝色",
+   "size_template_ids": [
+    17595938694909
+   ],
+   "size_template_names": [
+    "202301-private"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "96",
+     "衣长": "63",
+     "袖长": "16"
+    },
+    "M": {
+     "胸围全围": "100",
+     "衣长": "65",
+     "袖长": "17"
+    },
+    "L": {
+     "胸围全围": "104",
+     "衣长": "67",
+     "袖长": "18"
+    },
+    "XL": {
+     "胸围全围": "110",
+     "衣长": "69",
+     "袖长": "19"
+    },
+    "XXL": {
+     "胸围全围": "116",
+     "衣长": "71",
+     "袖长": "20"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "常规",
+    "长度": "常规款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-202301-10SetC-S",
+     "price_usd": 35.99,
+     "weight_g": 600
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-202301-10SetC-M",
+     "price_usd": 35.99,
+     "weight_g": 625
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-202301-10SetC-L",
+     "price_usd": 35.99,
+     "weight_g": 650
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-202301-10SetC-XL",
+     "price_usd": 35.99,
+     "weight_g": 675
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-202301-10SetC-XXL",
+     "price_usd": 35.99,
+     "weight_g": 700
+    }
+   ],
+   "in_backend": true,
+   "product_id": 57856369639,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-202301-12SetA": {
+   "ext_code": "BHY-202301-12SetA",
+   "group": "BHY-202301-12SetA",
+   "spec_file": "out/202301-spu/spec_202301-12Set.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "12 Pcs Womens Crew Neck Short Sleeve T Shirts Breathable Quick Dry Lightweight Casual Workout Yoga Active Tops",
+   "color": "花色",
+   "size_template_ids": [
+    17595938694909
+   ],
+   "size_template_names": [
+    "202301-private"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "96",
+     "衣长": "63",
+     "袖长": "16"
+    },
+    "M": {
+     "胸围全围": "100",
+     "衣长": "65",
+     "袖长": "17"
+    },
+    "L": {
+     "胸围全围": "104",
+     "衣长": "67",
+     "袖长": "18"
+    },
+    "XL": {
+     "胸围全围": "110",
+     "衣长": "69",
+     "袖长": "19"
+    },
+    "XXL": {
+     "胸围全围": "116",
+     "衣长": "71",
+     "袖长": "20"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "常规",
+    "长度": "常规款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-202301-12SetA-S",
+     "price_usd": 35.99,
+     "weight_g": 720
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-202301-12SetA-M",
+     "price_usd": 35.99,
+     "weight_g": 750
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-202301-12SetA-L",
+     "price_usd": 35.99,
+     "weight_g": 780
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-202301-12SetA-XL",
+     "price_usd": 35.99,
+     "weight_g": 810
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-202301-12SetA-XXL",
+     "price_usd": 35.99,
+     "weight_g": 840
+    }
+   ],
+   "in_backend": true,
+   "product_id": 57856369639,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-202301-12SetB": {
+   "ext_code": "BHY-202301-12SetB",
+   "group": "BHY-202301-12SetA",
+   "spec_file": "out/202301-spu/spec_202301-12Set.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "12 Pcs Womens Crew Neck Short Sleeve T Shirts Breathable Quick Dry Lightweight Casual Workout Yoga Active Tops",
+   "color": "军绿色",
+   "size_template_ids": [
+    17595938694909
+   ],
+   "size_template_names": [
+    "202301-private"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "96",
+     "衣长": "63",
+     "袖长": "16"
+    },
+    "M": {
+     "胸围全围": "100",
+     "衣长": "65",
+     "袖长": "17"
+    },
+    "L": {
+     "胸围全围": "104",
+     "衣长": "67",
+     "袖长": "18"
+    },
+    "XL": {
+     "胸围全围": "110",
+     "衣长": "69",
+     "袖长": "19"
+    },
+    "XXL": {
+     "胸围全围": "116",
+     "衣长": "71",
+     "袖长": "20"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "常规",
+    "长度": "常规款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-202301-12SetB-S",
+     "price_usd": 35.99,
+     "weight_g": 720
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-202301-12SetB-M",
+     "price_usd": 35.99,
+     "weight_g": 750
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-202301-12SetB-L",
+     "price_usd": 35.99,
+     "weight_g": 780
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-202301-12SetB-XL",
+     "price_usd": 35.99,
+     "weight_g": 810
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-202301-12SetB-XXL",
+     "price_usd": 35.99,
+     "weight_g": 840
+    }
+   ],
+   "in_backend": true,
+   "product_id": 57856369639,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-202301-14SetA": {
+   "ext_code": "BHY-202301-14SetA",
+   "group": null,
+   "spec_file": "out/202301-spu/spec_202301-14SetA.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "14 Pcs Womens Crew Neck Short Sleeve T Shirts Breathable Quick Dry Lightweight Casual Workout Yoga Active Tops",
+   "color": "花色",
+   "size_template_ids": [
+    17595938694909
+   ],
+   "size_template_names": [
+    "202301-private"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "96",
+     "衣长": "63",
+     "袖长": "16"
+    },
+    "M": {
+     "胸围全围": "100",
+     "衣长": "65",
+     "袖长": "17"
+    },
+    "L": {
+     "胸围全围": "104",
+     "衣长": "67",
+     "袖长": "18"
+    },
+    "XL": {
+     "胸围全围": "110",
+     "衣长": "69",
+     "袖长": "19"
+    },
+    "XXL": {
+     "胸围全围": "116",
+     "衣长": "71",
+     "袖长": "20"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "常规",
+    "长度": "常规款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-202301-14SetA-S",
+     "price_usd": 40.99,
+     "weight_g": 840
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-202301-14SetA-M",
+     "price_usd": 40.99,
+     "weight_g": 875
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-202301-14SetA-L",
+     "price_usd": 40.99,
+     "weight_g": 910
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-202301-14SetA-XL",
+     "price_usd": 40.99,
+     "weight_g": 945
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-202301-14SetA-XXL",
+     "price_usd": 40.99,
+     "weight_g": 980
+    }
+   ],
+   "in_backend": true,
+   "product_id": 57856369639,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-202301-7SetA": {
+   "ext_code": "BHY-202301-7SetA",
+   "group": null,
+   "spec_file": "out/202301-spu/spec_202301-7SetA.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "7 Pcs Womens Crew Neck Short Sleeve T Shirts Breathable Quick Dry Lightweight Casual Workout Yoga Active Tops",
+   "color": "花色",
+   "size_template_ids": [
+    17595938694909
+   ],
+   "size_template_names": [
+    "202301-private"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "96",
+     "衣长": "63",
+     "袖长": "16"
+    },
+    "M": {
+     "胸围全围": "100",
+     "衣长": "65",
+     "袖长": "17"
+    },
+    "L": {
+     "胸围全围": "104",
+     "衣长": "67",
+     "袖长": "18"
+    },
+    "XL": {
+     "胸围全围": "110",
+     "衣长": "69",
+     "袖长": "19"
+    },
+    "XXL": {
+     "胸围全围": "116",
+     "衣长": "71",
+     "袖长": "20"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "140",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "常规",
+    "长度": "常规款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-202301-7SetA-S",
+     "price_usd": 29.99,
+     "weight_g": 420
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-202301-7SetA-M",
+     "price_usd": 29.99,
+     "weight_g": 450
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-202301-7SetA-L",
+     "price_usd": 29.99,
+     "weight_g": 480
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-202301-7SetA-XL",
+     "price_usd": 29.99,
+     "weight_g": 510
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-202301-7SetA-XXL",
+     "price_usd": 29.99,
+     "weight_g": 540
+    }
+   ],
+   "in_backend": true,
+   "product_id": 57856369639,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-202504-10SetA": {
+   "ext_code": "BHY-202504-10SetA",
+   "group": null,
+   "spec_file": "out/202504-10SetA/spec_202504-10SetA.json",
+   "cat_id": 32145,
+   "category": null,
+   "title": "10 Pcs Womens Round Neck Long Sleeve T Shirts Casual Breathable Quick Dry Sports Tops for Fitness Tennis Basketball Outdoor",
+   "color": "混合色",
+   "size_template_ids": [],
+   "size_template_names": [],
+   "size_rows": {
+    "S": {
+     "衣长": "62",
+     "胸围": "94",
+     "袖长": "56"
+    },
+    "M": {
+     "衣长": "64",
+     "胸围": "100",
+     "袖长": "57"
+    },
+    "L": {
+     "衣长": "66",
+     "胸围": "106",
+     "袖长": "58"
+    },
+    "XL": {
+     "衣长": "68",
+     "胸围": "112",
+     "袖长": "59"
+    },
+    "XXL": {
+     "衣长": "70",
+     "胸围": "118",
+     "袖长": "60"
+    }
+   },
+   "attributes": {
+    "材质": "针织面料",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "面料": "微弹",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "图案": "纯色",
+    "是否透明": "否",
+    "领型": "圆领",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "细节": "无",
+    "类型": "上衣",
+    "袖长": "长袖",
+    "面料纹理1": "光面",
+    "面料克重1（g/m²)": "180",
+    "里料纹理": "无里料/无内衬",
+    "款式来源": "打版款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-202504-10SetA-S",
+     "price_usd": 32.99,
+     "weight_g": 600
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-202504-10SetA-M",
+     "price_usd": 32.99,
+     "weight_g": 650
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-202504-10SetA-L",
+     "price_usd": 32.99,
+     "weight_g": 700
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-202504-10SetA-XL",
+     "price_usd": 32.99,
+     "weight_g": 750
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-202504-10SetA-XXL",
+     "price_usd": 32.99,
+     "weight_g": 800
+    }
+   ],
+   "in_backend": false,
+   "product_id": null,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-204002-8SetA": {
+   "ext_code": "BHY-204002-8SetA",
+   "group": null,
+   "spec_file": "out/204002-8SetA/spec_204002-8SetA_v2.json",
+   "cat_id": 29056,
+   "category": null,
+   "title": "8 Pcs Womens Thermal Turtleneck Long Sleeve T Shirts Fleece Lined Base Layer Tops Winter Warm",
+   "color": "混合色",
+   "size_template_ids": [],
+   "size_template_names": [],
+   "size_rows": {
+    "S": {
+     "衣长": "62",
+     "胸围": "82",
+     "袖长": "61"
+    },
+    "M": {
+     "衣长": "63",
+     "胸围": "86",
+     "袖长": "62"
+    },
+    "L": {
+     "衣长": "64",
+     "胸围": "92",
+     "袖长": "63"
+    },
+    "XL": {
+     "衣长": "65",
+     "胸围": "98",
+     "袖长": "64"
+    },
+    "XXL": {
+     "衣长": "66",
+     "胸围": "104",
+     "袖长": "65"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "护理说明": "可机洗且不可干洗",
+    "面料": "高弹",
+    "图案": "纯色",
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "220",
+    "里衬成分": "聚酯纤维(涤纶)Polyester",
+    "类型": "上衣",
+    "内里是否加绒": "是"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-204002-8SetA-S",
+     "price_usd": 35.99,
+     "weight_g": 540
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-204002-8SetA-M",
+     "price_usd": 35.99,
+     "weight_g": 580
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-204002-8SetA-L",
+     "price_usd": 35.99,
+     "weight_g": 620
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-204002-8SetA-XL",
+     "price_usd": 35.99,
+     "weight_g": 660
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-204002-8SetA-XXL",
+     "price_usd": 35.99,
+     "weight_g": 700
+    }
+   ],
+   "in_backend": false,
+   "product_id": null,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-2072-10SetA": {
+   "ext_code": "BHY-2072-10SetA",
+   "group": null,
+   "spec_file": "out/2072-spu/spec_2072-10SetA.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "10 Pcs Womens Oversized T Shirts Crew Neck Short Sleeve Loose Fit Casual Workout Yoga Active Tops",
+   "color": "花色",
+   "size_template_ids": [
+    17595953984697
+   ],
+   "size_template_names": [
+    "2072"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "108",
+     "衣长": "72",
+     "袖长": "23"
+    },
+    "M": {
+     "胸围全围": "114",
+     "衣长": "73",
+     "袖长": "23.5"
+    },
+    "L": {
+     "胸围全围": "120",
+     "衣长": "74",
+     "袖长": "24"
+    },
+    "XL": {
+     "胸围全围": "126",
+     "衣长": "75",
+     "袖长": "24.5"
+    },
+    "XXL": {
+     "胸围全围": "132",
+     "衣长": "77",
+     "袖长": "25.5"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "160",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "大码",
+    "长度": "常规款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-2072-10SetA-S",
+     "price_usd": 40.99,
+     "weight_g": 900
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-2072-10SetA-M",
+     "price_usd": 40.99,
+     "weight_g": 940
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-2072-10SetA-L",
+     "price_usd": 40.99,
+     "weight_g": 980
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-2072-10SetA-XL",
+     "price_usd": 40.99,
+     "weight_g": 1030
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-2072-10SetA-XXL",
+     "price_usd": 40.99,
+     "weight_g": 1080
+    }
+   ],
+   "in_backend": true,
+   "product_id": 40618304810,
+   "volume_cm": [
+    30,
+    25,
+    5
+   ]
+  },
+  "BHY-2072-5SetA": {
+   "ext_code": "BHY-2072-5SetA",
+   "group": null,
+   "spec_file": "out/2072-spu/spec_2072-5SetA.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "5 Pcs Womens Oversized T Shirts Crew Neck Short Sleeve Loose Fit Casual Workout Yoga Active Tops",
+   "color": "花色",
+   "size_template_ids": [
+    17595953984697
+   ],
+   "size_template_names": [
+    "2072"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "108",
+     "衣长": "72",
+     "袖长": "23"
+    },
+    "M": {
+     "胸围全围": "114",
+     "衣长": "73",
+     "袖长": "23.5"
+    },
+    "L": {
+     "胸围全围": "120",
+     "衣长": "74",
+     "袖长": "24"
+    },
+    "XL": {
+     "胸围全围": "126",
+     "衣长": "75",
+     "袖长": "24.5"
+    },
+    "XXL": {
+     "胸围全围": "132",
+     "衣长": "77",
+     "袖长": "25.5"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 100
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "160",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "大码",
+    "长度": "常规款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-2072-5SetA-S",
+     "price_usd": 30.99,
+     "weight_g": 480
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-2072-5SetA-M",
+     "price_usd": 30.99,
+     "weight_g": 500
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-2072-5SetA-L",
+     "price_usd": 30.99,
+     "weight_g": 525
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-2072-5SetA-XL",
+     "price_usd": 30.99,
+     "weight_g": 550
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-2072-5SetA-XXL",
+     "price_usd": 30.99,
+     "weight_g": 580
+    }
+   ],
+   "in_backend": true,
+   "product_id": 40618304810,
+   "volume_cm": [
+    30,
+    25,
+    5
+   ]
+  },
+  "BHY-207203-10SetA": {
+   "ext_code": "BHY-207203-10SetA",
+   "group": null,
+   "spec_file": "out/207203-spu/spec_207203-10SetA.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "10 Pcs Womens Slim Fit Crop T Shirts Crew Neck Short Sleeve Stretch Tight Workout Yoga Active Tops",
+   "color": "花色",
+   "size_template_ids": [
+    17595954106505
+   ],
+   "size_template_names": [
+    "207203"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "82",
+     "衣长": "52",
+     "袖长": "16"
+    },
+    "M": {
+     "胸围全围": "86",
+     "衣长": "53",
+     "袖长": "16.5"
+    },
+    "L": {
+     "胸围全围": "92",
+     "衣长": "54",
+     "袖长": "17"
+    },
+    "XL": {
+     "胸围全围": "98",
+     "衣长": "56",
+     "袖长": "17.5"
+    },
+    "XXL": {
+     "胸围全围": "104",
+     "衣长": "57",
+     "袖长": "18"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 92,
+     "氨纶Elastane": 8
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "高弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "180",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "修身",
+    "版型": "修身",
+    "长度": "短款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-207203-10SetA-S",
+     "price_usd": 40.99,
+     "weight_g": 560
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-207203-10SetA-M",
+     "price_usd": 40.99,
+     "weight_g": 590
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-207203-10SetA-L",
+     "price_usd": 40.99,
+     "weight_g": 620
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-207203-10SetA-XL",
+     "price_usd": 40.99,
+     "weight_g": 660
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-207203-10SetA-XXL",
+     "price_usd": 40.99,
+     "weight_g": 700
+    }
+   ],
+   "in_backend": true,
+   "product_id": 55837801609,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-207203-5SetA": {
+   "ext_code": "BHY-207203-5SetA",
+   "group": null,
+   "spec_file": "out/207203-spu/spec_207203-5SetA.json",
+   "cat_id": 31909,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动衫T恤 > 女士休闲运动T恤",
+   "title": "5 Pcs Womens Slim Fit Crop T Shirts Crew Neck Short Sleeve Stretch Tight Workout Yoga Active Tops",
+   "color": "花色",
+   "size_template_ids": [
+    17595954106505
+   ],
+   "size_template_names": [
+    "207203"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "82",
+     "衣长": "52",
+     "袖长": "16"
+    },
+    "M": {
+     "胸围全围": "86",
+     "衣长": "53",
+     "袖长": "16.5"
+    },
+    "L": {
+     "胸围全围": "92",
+     "衣长": "54",
+     "袖长": "17"
+    },
+    "XL": {
+     "胸围全围": "98",
+     "衣长": "56",
+     "袖长": "17.5"
+    },
+    "XXL": {
+     "胸围全围": "104",
+     "衣长": "57",
+     "袖长": "18"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 92,
+     "氨纶Elastane": 8
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "运动",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "高弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": [
+     "春/夏/秋"
+    ],
+    "细节": "无",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "面料纹理1": "光面",
+    "里料纹理": "无里料/无内衬",
+    "面料克重1（g/m²)": "180",
+    "袖长": "短袖",
+    "袖型": "常规袖/直筒袖",
+    "廓形": "修身",
+    "版型": "修身",
+    "长度": "短款"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-207203-5SetA-S",
+     "price_usd": 30.99,
+     "weight_g": 300
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-207203-5SetA-M",
+     "price_usd": 30.99,
+     "weight_g": 315
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-207203-5SetA-L",
+     "price_usd": 30.99,
+     "weight_g": 330
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-207203-5SetA-XL",
+     "price_usd": 30.99,
+     "weight_g": 350
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-207203-5SetA-XXL",
+     "price_usd": 30.99,
+     "weight_g": 370
+    }
+   ],
+   "in_backend": true,
+   "product_id": 55837801609,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-207310-2BC": {
+   "ext_code": "BHY-207310-2BC",
+   "group": "BHY-207310-2HC",
+   "spec_file": "out/207310-3color/spec_207310-3color.json",
+   "cat_id": 31932,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动运动服套装 > 女士运动上装和下装套装",
+   "title": "2 Pcs Womens Two Piece Lounge Sets Long Sleeve Top Wide Leg Pants Casual Solid Outfits With Pockets",
+   "color": "咖啡色",
+   "size_template_ids": [
+    17595945918203,
+    17595945920004
+   ],
+   "size_template_names": [
+    "207310-上衣",
+    "207310-下装"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "82",
+     "衣长": "51",
+     "袖长": "60",
+     "裤长": "102",
+     "裤内长": "75",
+     "腰围全围": "70",
+     "臀围全围": "98"
+    },
+    "M": {
+     "胸围全围": "86",
+     "衣长": "52",
+     "袖长": "61",
+     "裤长": "103",
+     "裤内长": "75",
+     "腰围全围": "74",
+     "臀围全围": "104"
+    },
+    "L": {
+     "胸围全围": "92",
+     "衣长": "53.5",
+     "袖长": "62",
+     "裤长": "104",
+     "裤内长": "75",
+     "腰围全围": "80",
+     "臀围全围": "110"
+    },
+    "XL": {
+     "胸围全围": "98",
+     "衣长": "55",
+     "袖长": "63",
+     "裤长": "105",
+     "裤内长": "75",
+     "腰围全围": "86",
+     "臀围全围": "117"
+    },
+    "XXL": {
+     "胸围全围": "104",
+     "衣长": "56.5",
+     "袖长": "64",
+     "裤长": "106",
+     "裤内长": "75",
+     "腰围全围": "92",
+     "臀围全围": "124"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "优雅专项",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": "春/夏/秋",
+    "细节": "口袋",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "类型": "套装",
+    "套装组成件数": "2件套",
+    "套装类型": "裤子",
+    "下装类型": "裤子",
+    "面料纹理1": "光面",
+    "面料纹理2": "光面",
+    "面料纹理1克重（g/m²)": "180",
+    "面料纹理2克重（g/m²)": "180",
+    "面料纹理1成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "面料纹理2成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "里料纹理1": "无里料/无内衬",
+    "里料纹理2": "无里料/无内衬"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-207310-2BC-S",
+     "price_usd": 30.99,
+     "weight_g": 360
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-207310-2BC-M",
+     "price_usd": 30.99,
+     "weight_g": 400
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-207310-2BC-L",
+     "price_usd": 30.99,
+     "weight_g": 450
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-207310-2BC-XL",
+     "price_usd": 30.99,
+     "weight_g": 500
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-207310-2BC-XXL",
+     "price_usd": 30.99,
+     "weight_g": 560
+    }
+   ],
+   "in_backend": true,
+   "product_id": 42934990183,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-207310-2BH": {
+   "ext_code": "BHY-207310-2BH",
+   "group": "BHY-207310-2HC",
+   "spec_file": "out/207310-3color/spec_207310-3color.json",
+   "cat_id": 31932,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动运动服套装 > 女士运动上装和下装套装",
+   "title": "2 Pcs Womens Two Piece Lounge Sets Long Sleeve Top Wide Leg Pants Casual Solid Outfits With Pockets",
+   "color": "深灰色",
+   "size_template_ids": [
+    17595945918203,
+    17595945920004
+   ],
+   "size_template_names": [
+    "207310-上衣",
+    "207310-下装"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "82",
+     "衣长": "51",
+     "袖长": "60",
+     "裤长": "102",
+     "裤内长": "75",
+     "腰围全围": "70",
+     "臀围全围": "98"
+    },
+    "M": {
+     "胸围全围": "86",
+     "衣长": "52",
+     "袖长": "61",
+     "裤长": "103",
+     "裤内长": "75",
+     "腰围全围": "74",
+     "臀围全围": "104"
+    },
+    "L": {
+     "胸围全围": "92",
+     "衣长": "53.5",
+     "袖长": "62",
+     "裤长": "104",
+     "裤内长": "75",
+     "腰围全围": "80",
+     "臀围全围": "110"
+    },
+    "XL": {
+     "胸围全围": "98",
+     "衣长": "55",
+     "袖长": "63",
+     "裤长": "105",
+     "裤内长": "75",
+     "腰围全围": "86",
+     "臀围全围": "117"
+    },
+    "XXL": {
+     "胸围全围": "104",
+     "衣长": "56.5",
+     "袖长": "64",
+     "裤长": "106",
+     "裤内长": "75",
+     "腰围全围": "92",
+     "臀围全围": "124"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "优雅专项",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": "春/夏/秋",
+    "细节": "口袋",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "类型": "套装",
+    "套装组成件数": "2件套",
+    "套装类型": "裤子",
+    "下装类型": "裤子",
+    "面料纹理1": "光面",
+    "面料纹理2": "光面",
+    "面料纹理1克重（g/m²)": "180",
+    "面料纹理2克重（g/m²)": "180",
+    "面料纹理1成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "面料纹理2成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "里料纹理1": "无里料/无内衬",
+    "里料纹理2": "无里料/无内衬"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-207310-2BH-S",
+     "price_usd": 30.99,
+     "weight_g": 360
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-207310-2BH-M",
+     "price_usd": 30.99,
+     "weight_g": 400
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-207310-2BH-L",
+     "price_usd": 30.99,
+     "weight_g": 450
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-207310-2BH-XL",
+     "price_usd": 30.99,
+     "weight_g": 500
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-207310-2BH-XXL",
+     "price_usd": 30.99,
+     "weight_g": 560
+    }
+   ],
+   "in_backend": true,
+   "product_id": 42934990183,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-207310-2B": {
+   "ext_code": "BHY-207310-2B",
+   "group": null,
+   "spec_file": "out/207310-2B/spec_207310-2B.json",
+   "cat_id": 31932,
+   "category": null,
+   "title": "2 Pcs Womens Two Piece Lounge Sets Long Sleeve Top Wide Leg Pants Casual Striped Solid Outfits With Pockets",
+   "color": "黑色",
+   "size_template_ids": [
+    17595865635269
+   ],
+   "size_template_names": [],
+   "size_rows": {
+    "S": {
+     "衣长": "51",
+     "胸围": "82",
+     "袖长": "60"
+    },
+    "M": {
+     "衣长": "52",
+     "胸围": "86",
+     "袖长": "61"
+    },
+    "L": {
+     "衣长": "53.5",
+     "胸围": "92",
+     "袖长": "62"
+    },
+    "XL": {
+     "衣长": "55",
+     "胸围": "98",
+     "袖长": "63"
+    },
+    "XXL": {
+     "衣长": "56.5",
+     "胸围": "104",
+     "袖长": "64"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "优雅专项",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": "春/夏/秋",
+    "细节": "口袋",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "类型": "套装",
+    "套装组成件数": "2件套",
+    "套装类型": "裤子",
+    "下装类型": "裤子",
+    "面料纹理1": "光面",
+    "面料纹理2": "光面",
+    "面料纹理1克重（g/m²)": "180",
+    "面料纹理2克重（g/m²)": "180",
+    "面料纹理1成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "面料纹理2成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "里料纹理1": "无里料/无内衬",
+    "里料纹理2": "无里料/无内衬"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-207310-2B-S",
+     "price_usd": 30.99,
+     "weight_g": 360
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-207310-2B-M",
+     "price_usd": 30.99,
+     "weight_g": 400
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-207310-2B-L",
+     "price_usd": 30.99,
+     "weight_g": 450
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-207310-2B-XL",
+     "price_usd": 30.99,
+     "weight_g": 500
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-207310-2B-XXL",
+     "price_usd": 30.99,
+     "weight_g": 560
+    }
+   ],
+   "in_backend": false,
+   "product_id": null,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-207310-2C": {
+   "ext_code": "BHY-207310-2C",
+   "group": null,
+   "spec_file": "out/207310-2C/spec_207310-2C.json",
+   "cat_id": 31932,
+   "category": null,
+   "title": "2 Pcs Womens Two Piece Lounge Sets Long Sleeve Top Wide Leg Pants Casual Striped Solid Outfits With Pockets",
+   "color": "深棕色",
+   "size_template_ids": [
+    17595865635269
+   ],
+   "size_template_names": [],
+   "size_rows": {
+    "S": {
+     "衣长": "51",
+     "胸围": "82",
+     "袖长": "60"
+    },
+    "M": {
+     "衣长": "52",
+     "胸围": "86",
+     "袖长": "61"
+    },
+    "L": {
+     "衣长": "53.5",
+     "胸围": "92",
+     "袖长": "62"
+    },
+    "XL": {
+     "衣长": "55",
+     "胸围": "98",
+     "袖长": "63"
+    },
+    "XXL": {
+     "衣长": "56.5",
+     "胸围": "104",
+     "袖长": "64"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "优雅专项",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": "春/夏/秋",
+    "细节": "口袋",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "类型": "套装",
+    "套装组成件数": "2件套",
+    "套装类型": "裤子",
+    "下装类型": "裤子",
+    "面料纹理1": "光面",
+    "面料纹理2": "光面",
+    "面料纹理1克重（g/m²)": "180",
+    "面料纹理2克重（g/m²)": "180",
+    "面料纹理1成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "面料纹理2成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "里料纹理1": "无里料/无内衬",
+    "里料纹理2": "无里料/无内衬"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-207310-2C-S",
+     "price_usd": 30.99,
+     "weight_g": 360
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-207310-2C-M",
+     "price_usd": 30.99,
+     "weight_g": 400
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-207310-2C-L",
+     "price_usd": 30.99,
+     "weight_g": 450
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-207310-2C-XL",
+     "price_usd": 30.99,
+     "weight_g": 500
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-207310-2C-XXL",
+     "price_usd": 30.99,
+     "weight_g": 560
+    }
+   ],
+   "in_backend": false,
+   "product_id": null,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-207310-2HC": {
+   "ext_code": "BHY-207310-2HC",
+   "group": "BHY-207310-2HC",
+   "spec_file": "out/207310-3color/spec_207310-3color.json",
+   "cat_id": 31932,
+   "category": "运动与户外用品 > 健身、训练用品 > 健身服 > 女士 > 女士休闲运动运动服套装 > 女士运动上装和下装套装",
+   "title": "2 Pcs Womens Two Piece Lounge Sets Long Sleeve Top Wide Leg Pants Casual Solid Outfits With Pockets",
+   "color": "灰色",
+   "size_template_ids": [
+    17595945918203,
+    17595945920004
+   ],
+   "size_template_names": [
+    "207310-上衣",
+    "207310-下装"
+   ],
+   "size_rows": {
+    "S": {
+     "胸围全围": "82",
+     "衣长": "51",
+     "袖长": "60",
+     "裤长": "102",
+     "裤内长": "75",
+     "腰围全围": "70",
+     "臀围全围": "98"
+    },
+    "M": {
+     "胸围全围": "86",
+     "衣长": "52",
+     "袖长": "61",
+     "裤长": "103",
+     "裤内长": "75",
+     "腰围全围": "74",
+     "臀围全围": "104"
+    },
+    "L": {
+     "胸围全围": "92",
+     "衣长": "53.5",
+     "袖长": "62",
+     "裤长": "104",
+     "裤内长": "75",
+     "腰围全围": "80",
+     "臀围全围": "110"
+    },
+    "XL": {
+     "胸围全围": "98",
+     "衣长": "55",
+     "袖长": "63",
+     "裤长": "105",
+     "裤内长": "75",
+     "腰围全围": "86",
+     "臀围全围": "117"
+    },
+    "XXL": {
+     "胸围全围": "104",
+     "衣长": "56.5",
+     "袖长": "64",
+     "裤长": "106",
+     "裤内长": "75",
+     "腰围全围": "92",
+     "臀围全围": "124"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "优雅专项",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": "春/夏/秋",
+    "细节": "口袋",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "类型": "套装",
+    "套装组成件数": "2件套",
+    "套装类型": "裤子",
+    "下装类型": "裤子",
+    "面料纹理1": "光面",
+    "面料纹理2": "光面",
+    "面料纹理1克重（g/m²)": "180",
+    "面料纹理2克重（g/m²)": "180",
+    "面料纹理1成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "面料纹理2成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "里料纹理1": "无里料/无内衬",
+    "里料纹理2": "无里料/无内衬"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-207310-2HC-S",
+     "price_usd": 30.99,
+     "weight_g": 360
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-207310-2HC-M",
+     "price_usd": 30.99,
+     "weight_g": 400
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-207310-2HC-L",
+     "price_usd": 30.99,
+     "weight_g": 450
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-207310-2HC-XL",
+     "price_usd": 30.99,
+     "weight_g": 500
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-207310-2HC-XXL",
+     "price_usd": 30.99,
+     "weight_g": 560
+    }
+   ],
+   "in_backend": true,
+   "product_id": 42934990183,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  },
+  "BHY-207310-2H": {
+   "ext_code": "BHY-207310-2H",
+   "group": null,
+   "spec_file": "out/207310-2H/spec_207310-2H.json",
+   "cat_id": 31932,
+   "category": null,
+   "title": "2 Pcs Womens Two Piece Lounge Sets Long Sleeve Top Wide Leg Pants Casual Striped Solid Outfits With Pockets",
+   "color": "浅灰色",
+   "size_template_ids": [
+    17595865635269
+   ],
+   "size_template_names": [],
+   "size_rows": {
+    "S": {
+     "衣长": "51",
+     "胸围": "82",
+     "袖长": "60"
+    },
+    "M": {
+     "衣长": "52",
+     "胸围": "86",
+     "袖长": "61"
+    },
+    "L": {
+     "衣长": "53.5",
+     "胸围": "92",
+     "袖长": "62"
+    },
+    "XL": {
+     "衣长": "55",
+     "胸围": "98",
+     "袖长": "63"
+    },
+    "XXL": {
+     "衣长": "56.5",
+     "胸围": "104",
+     "袖长": "64"
+    }
+   },
+   "attributes": {
+    "材质": "聚酯纤维(涤纶）",
+    "成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "基布成分": "聚酯纤维(涤纶)Polyester",
+    "风格": "优雅专项",
+    "护理说明": "可机洗且不可干洗",
+    "领型": "圆领",
+    "面料": "微弹",
+    "是否透明": "否",
+    "图案": "纯色",
+    "季节": "春/夏/秋",
+    "细节": "口袋",
+    "印花类型": "无印花",
+    "织造方式": "针织(含钩织、毛织面料)",
+    "类型": "套装",
+    "套装组成件数": "2件套",
+    "套装类型": "裤子",
+    "下装类型": "裤子",
+    "面料纹理1": "光面",
+    "面料纹理2": "光面",
+    "面料纹理1克重（g/m²)": "180",
+    "面料纹理2克重（g/m²)": "180",
+    "面料纹理1成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "面料纹理2成分": {
+     "聚酯纤维(涤纶)Polyester": 95,
+     "氨纶Elastane": 5
+    },
+    "里料纹理1": "无里料/无内衬",
+    "里料纹理2": "无里料/无内衬"
+   },
+   "skus": [
+    {
+     "size": "S",
+     "ext_code": "BHY-207310-2H-S",
+     "price_usd": 30.99,
+     "weight_g": 360
+    },
+    {
+     "size": "M",
+     "ext_code": "BHY-207310-2H-M",
+     "price_usd": 30.99,
+     "weight_g": 400
+    },
+    {
+     "size": "L",
+     "ext_code": "BHY-207310-2H-L",
+     "price_usd": 30.99,
+     "weight_g": 450
+    },
+    {
+     "size": "XL",
+     "ext_code": "BHY-207310-2H-XL",
+     "price_usd": 30.99,
+     "weight_g": 500
+    },
+    {
+     "size": "XXL",
+     "ext_code": "BHY-207310-2H-XXL",
+     "price_usd": 30.99,
+     "weight_g": 560
+    }
+   ],
+   "in_backend": false,
+   "product_id": null,
+   "volume_cm": [
+    30,
+    25,
+    4
+   ]
+  }
+ }
+}
