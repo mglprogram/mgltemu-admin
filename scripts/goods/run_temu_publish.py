@@ -603,6 +603,7 @@ def stage_plan(
     base_draft_id: int = 0,
     check_sku: bool = False,
     reuse_draft: bool = False,
+    force_new: bool = False,
 ) -> tuple[list[dict], bool]:
     p_out("== [4/6 plan] %s (%d 条 spec) ==" % (store, len(specs)))
     base_cache: dict[int, dict] = {}
@@ -671,10 +672,14 @@ def stage_plan(
                 ext = str(skc.get("extCode") or "")
                 if ext:
                     break
-            hit = _find_by_ext_code(ext) if ext else 0
+            # --new-draft：强制新建，不复用任何同货号存量草稿
+            # （用户 2026-12-03：旧草稿商品结构已变，要全部新建）
+            hit = 0 if force_new else (_find_by_ext_code(ext) if ext else 0)
             if hit:
                 payload["productDraftId"] = hit
                 p_out("  [%s] 货号 %s 已有草稿 %d → 原地修改，不新建" % (label, ext, hit))
+            elif ext and force_new:
+                p_out("  [%s] 货号 %s 强制新建草稿（跳过复用）" % (label, ext))
         for skc in payload.get("productSkcReqs") or []:
             if skc.get("extCode"):
                 all_ext_codes.append(str(skc["extCode"]))
@@ -827,6 +832,8 @@ def main(argv=None) -> int:
     ap.add_argument("--spec", default="", help="spec JSON 文件、JSON 数组或目录")
     ap.add_argument("--base-draft", type=int, default=0, help="从���有草稿继承运费/产地/模特等默认字段")
     ap.add_argument("--draft-id", type=int, default=0, help="更新指定草稿 ID（不传则新建草稿）")
+    ap.add_argument("--new-draft", action="store_true",
+                    help="强制新建草稿，不复用任何同货号存量草稿（默认会按 extCode 自动复用）")
     ap.add_argument("--check-sku", action="store_true", help="plan 阶段调用 extCode/batchCheck 查重")
     ap.add_argument("--show-size", action="store_true",
                     help="配合 --read-draft：同时打印尺码表数值并校验")
@@ -997,6 +1004,7 @@ def main(argv=None) -> int:
             base_draft_id=args.base_draft,
             check_sku=args.check_sku,
             reuse_draft=args.draft_id,
+            force_new=args.new_draft,
         )
         if has_err:
             p_out("!! 存在校验错误，终止（退出码 2）")

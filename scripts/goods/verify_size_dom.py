@@ -1,20 +1,28 @@
-"""端到端验证：只用接口给草稿挂尺码表，然后开一个新标签页读 DOM 确认后台真的渲染。
+# -*- coding: utf-8 -*-
+"""检查草稿的「尺码表」区块 DOM 状态（只读，跑完关标签页）。
 
-不依赖人工点击、也不依赖人工刷新。
+判定口径（2026-12-03 修正）：
+  · 真正挂上的表现是区块里出现「已添加 | 查看 | 编辑 | 删除」
+  · 没挂上才会出现「+ 添加尺码表」按钮
+  ⚠ 不能只搜整页有没有「添加尺码表」四个字 —— 页面其它位置也有同名文案，
+    那样会误判成「没挂上」（已踩过）。
+
+用法：
+    python scripts/goods/verify_size_dom.py <draftId> [port]
 """
 import asyncio
 import json
+import re
 import sys
 import time
 import urllib.parse
 import urllib.request
 
 sys.path.insert(0, r"D:\AI-workplace\TEMU\scripts\goods")
-import temu_publish_api as api
-import websockets
+import temu_publish_api as api  # noqa: E402
+import websockets  # noqa: E402
 
 DRAFT = int(sys.argv[1]) if len(sys.argv) > 1 else 41471051798
-# 端口会随紫鸟窗口重启变化，支持第二个参数覆盖（默认沿用旧的 61407）
 PORT = int(sys.argv[2]) if len(sys.argv) > 2 else int(api.resolve_port("BHY"))
 
 
@@ -34,14 +42,13 @@ def close_tab(tid: str) -> None:
 READ_JS = r"""
 (function(){
   var all = document.body.innerText || '';
-  var has = all.indexOf('添加尺码表') >= 0;
+  // 找「尺码表」附近的那一段，只看局部，避免把别处的文案算进来
+  var idx = all.indexOf('尺码表');
+  var seg = idx >= 0 ? all.slice(idx, idx + 200) : '';
   return JSON.stringify({
     len: all.length,
-    stillAddBtn: has,
-    snippet: (function(){
-      var i = all.indexOf('尺码表');
-      return i >= 0 ? all.slice(i, i + 400) : '';
-    })()
+    hasAdded: seg.indexOf('已添加') >= 0,
+    seg: seg
   });
 })()
 """
@@ -83,9 +90,11 @@ def main() -> int:
 
     url = f"https://agentseller.temu.com/goods/edit?productDraftId={DRAFT}&from=productDraftList"
     res = asyncio.run(read_after(url))
-    print("  DOM 里还有「添加尺码表」按钮:", res["stillAddBtn"])
-    print("  片段:", res["snippet"][:260].replace("\n", " | "))
-    return 0
+    state = "已添加（挂上了）" if res["hasAdded"] else "【未挂上】仍是 + 添加尺码表"
+    print("  尺码表状态:", state)
+    seg = (res.get("seg") or "").replace("\n", " | ")
+    print("  片段:", seg[:200])
+    return 0 if res["hasAdded"] else 1
 
 
 raise SystemExit(main())
