@@ -73,6 +73,28 @@ SPUS = {
     14: (40.99, [("14SetA", {"S": 840, "M": 875, "L": 910, "XL": 945, "XXL": 980})]),
 }
 
+#: 颜色必须用**该类目色表里的标准值**，否则 specId=0 → 后台不生成 SKU 行
+#: （体积/重量/货号/申报价都没地方填）。
+#: ⚠ 且 TEMU 规定**一个颜色只能一个 SKC**：同一 SPU 下的多复色必须各用不同的
+#:   标准色值，否则后端静默合并、只剩一个 SKC（2026-12-03 实测）。
+#:   类目 31909 没有「混合色」，故按各自色卡的主色取标准值
+#:   （与 53539186922 那款六复色的做法一致）。
+COLOR = "花色"          # 单 SKC 时用这个（多色混装语义最贴）
+
+#: 多复色的货号 → 标准色名（按色卡主色）
+COLOR_OF = {
+    # 10 件套：A=黑灰蓝白红为主 → 黑色 / B=酒红白蓝灰黑 → 酒红色 / C=浅蓝绿粉灰黑 → 浅蓝色
+    "10SetA": "黑色",
+    "10SetB": "酒红色",
+    "10SetC": "浅蓝色",
+    # 12 件套：A=七加五(酒红黑灰蓝白粉卡其) → 多色 / B=七加浅蓝绿粉卡其黑 → 军绿色
+    "12SetA": "花色",
+    "12SetB": "军绿色",
+    # 14 件套：七色x2
+    "14SetA": "花色",
+    "7SetA":  "花色",
+}
+
 TITLE_FMT = ("%d Pcs Womens Crew Neck Short Sleeve T Shirts Breathable Quick Dry "
              "Lightweight Casual Workout Yoga Active Tops")
 
@@ -100,7 +122,7 @@ def one(suffix: str, price: float, weights: dict, pcs: int) -> dict:
         "size_template_id": SIZE_TPL,
         "size_values": SIZE_VALUES,
         "ext_code": "BHY-202301-%s" % suffix,
-        "color": "混合色",
+        "color": COLOR_OF.get(suffix, COLOR),
         "images": imgs_for(suffix),
         "default_volume_cm": [30, 25, 4],
         "sizes": {
@@ -137,7 +159,7 @@ def main() -> int:
             for suffix, weights in variants:
                 skcs.append({
                     "ext_code": "BHY-202301-%s" % suffix,
-                    "color": "混合色",
+                    "color": COLOR_OF.get(suffix, COLOR),
                     "images": imgs_for(suffix),
                     "sizes": {
                         sz: {
