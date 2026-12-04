@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""SHEIN「即将发货超时取消」清单（2026-12-04 用户令）。
+
+用户口径
+--------
+「SHEIN 的 api 知道即将发货超时取消的功能吗」→ 知道；
+落地方式：**只在发货链的 report 里多出一个「即将超时」sheet**，
+不额外加定时任务。
+
+平台事实（[官方 FAQ](https://open.sheincorp.com/documents/faq-detail/250)）
+-----------------------------------------------------------------------
+商家没在时限内处理订单，平台**自动取消**。`order-detail` 的 `timeOutList`：
+
+    timeOutType=1    待处理超时（newGoodsStatus 1→2 没及时流转）
+    timeOutType=2    待发货超时（performanceType=2 商家自发货）
+    timeOutType=7    待发货超时（performanceType=1 SHEIN 揽收）
+    timeOutType=100  全链路（没在时限内流到 5 已签收）
+
+★ 两个实测坑（2026-12-04）
+---------------------------
+1. **`timeOutList` 经常是 `null`** —— 当天拉 20 单待处理，一个都没有。
+   所以必须有兜底：`needDeliveryTime`（最晚发货，实测一直有值）
+   → `requestDeliveryTime`。行里要标 `来源`，免得人工以为有两个口径。
+2. **`order-list` 只返回 4 个字段**，拿超时必须 `order-detail` 批量（≤30 单/次）。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import os
+import sys
+
+import pytest
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_POWER = os.path.dirname(_HERE)
+if _POWER not in sys.path:
+    sys.path.insert(0, _POWER)
+
+import shein_timeout_watch as W  # noqa: E402
+import gen_shortage_fail_xlsx as G  # noqa: E402
+
+
+# ---------------------------------------------------------------- 时间解析
+
+@pytest.mark.parametrize("raw,want", [
+    ("2026-12-08T05:10:05.000+0800", dt.datetime(2026, 12, 8, 5, 10, 5)),
+    ("2026-12-08 05:10:05", dt.datetime(2026, 12, 8, 5, 10, 5)),
+    ("2026-12-08T05:10:05.000Z", dt.datetime(2026, 12, 8, 5, 10, 5)),
+    ("2026-12-08", dt.datetime(2026, 12, 8, 0, 0, 0)),
+])
+def test_parse_known_formats(raw, want):
+    assert W._parse_dt(raw) == want
+
+
+@pytest.mark.parametrize("raw", ["", None, "None", "null", "0", "不是时间", "-"])
+def test_parse_rejects_garbage(raw):
+    """解析不了必须返回 None —— **不猜**，宁可少一行也别给错的截止时间。"""
+    assert W._parse_dt(raw) is None
+
+
+# ---------------------------------------------------------------- 截止时间选取
+
+def test_prefers_earliest_timeout_entry():
+    """`timeOutList` 会同时给 1/2/100 三条，取**最早**那条。
+
+    取错（比如取"签收期限"）会把 3 天后的期限当成发货期限，
+    人工就会以为还早、结果被平台取消。
+    """
+    o = {"timeOutList": [
+        {"timeOutTime": "2026-12-16T15:59:59.000+0800", "timeOutType": 100},
+        {"timeOutTime": "2026-12-05T23:59:59.000+0800", "timeOutType": 1},
+        {"timeOutTime": "2026-12-08T15:59:59.000+0800", "timeOutType": 2},
+    ]}
+    d, src, tt = W.pick_deadline(o)
+    assert src == "timeOutList"
+    assert tt == 1, "应当选中最早那条（type=1），不是签收期限"
+    assert d.day == 5
+
+
+def test_falls_back_to_need_delivery_time():
+    """`timeOutList` 为 null 时用 `needDeliveryTime`（实测这是常态）。"""
+    o = {"timeOutList": None, "needDeliveryTime": "2026-12-08T15:59:59.000+0800"}
+    d, src, tt = W.pick_deadline(o)
+    assert src == "最晚发货"
+    assert tt is None
+    assert d.day == 8
+
+
+def test_falls_back_to_request_delivery_time():
+    o = {"requestDeliveryTime": "2026-12-08T05:10:05.000+0800"}
+    d, src, _ = W.pick_deadline(o)
+    assert src == "要求发货"
+
+
+def test_no_deadline_returns_none():
+    assert W.pick_deadline({}) == (None, "", None)
+
+
+# ---------------------------------------------------------------- 分级
+
+def _row(no, deadline, status="待处理"):
+    return {"参考单号": no, "平台SKU": "X-1", "件数": 1, "状态": status,
+            "截止时间": deadline, "来源": "timeOutList", "timeOutType": 1}
+
+
+def test_levels():
+    """已超时 / 紧急(≤6h) / 提醒(≤24h) / 正常 / 未知。"""
+    now = dt.datetime(2026, 12, 4, 15, 0, 0)
+    rows = [
+        _row("EXPIRED", "2026-12-04 14:00:00"),
+        _row("URGENT", "2026-12-04 18:00:00"),
+        _row("WARN", "2026-12-05 10:00:00"),
+        _row("OK", "2026-12-10 10:00:00"),
+        _row("UNKNOWN", ""),
+    ]
+    got = {r["参考单号"]: r["级别"] for r in W.classify(rows, now=now)}
+    assert got["EXPIRED"] == "已超时"
+    assert got["URGENT"] == "紧急"
+    assert got["WARN"] == "提醒"
+    assert got["OK"] == "正常"
+    assert got["UNKNOWN"] == "未知"
+
+
+def test_sorted_by_remaining_hours():
+    """最危险的排最前；未知的排最后。"""
+    now = dt.datetime(2026, 12, 4, 15, 0, 0)
+    rows = [_row("OK", "2026-12-10 10:00:00"),
+            _row("EXP", "2026-12-04 14:00:00"),
+            _row("UNK", ""),
+            _row("URG", "2026-12-04 18:00:00")]
+    order = [r["参考单号"] for r in W.classify(rows, now=now)]
+    assert order[:2] == ["EXP", "URG"]
+    assert order[-1] == "UNK"
+
+
+def test_expired_is_not_hidden():
+    """已超时的**必须**列出来（平台可能已取消，人工要去核对）。
+
+    藏掉会让人以为没事，其实单子已经没了。
+    """
+    now = dt.datetime(2026, 12, 4, 15, 0, 0)
+    out = W.classify([_row("E", "2026-12-04 10:00:00")], now=now)
+    assert out[0]["级别"] == "已超时"
+    assert out[0]["剩余小时"] < 0
+
+
+# ---------------------------------------------------------------- 接进 xlsx
+
+def test_sheet_only_has_urgent_levels():
+    """只有 已超时/紧急/提醒 进表 —— 「正常」的几千单是噪音。"""
+    now = dt.datetime.now()
+    rows = W.classify([
+        _row("A", (now + dt.timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")),
+        _row("B", (now + dt.timedelta(hours=100)).strftime("%Y-%m-%d %H:%M:%S")),
+    ], now=now)
+    sheets = G.group_sheets([], {"groups": {}}, "BS", timeout_rows=rows)
+    blk = sheets.get("BS 即将超时")
+    assert blk is not None
+    nos = [r["参考单号"] for r in blk["rows"]]
+    assert "A" in nos and "B" not in nos, "正常档不该进表"
+
+
+def test_no_sheet_when_nothing_urgent():
+    """全都正常时**不出**这张 sheet（别给一张空表）。"""
+    now = dt.datetime.now()
+    rows = W.classify([_row("B", (now + dt.timedelta(hours=99))
+                            .strftime("%Y-%m-%d %H:%M:%S"))], now=now)
+    sheets = G.group_sheets([], {"groups": {}}, "BS", timeout_rows=rows)
+    assert "BS 即将超时" not in sheets
+
+
+def test_no_sheet_when_no_data():
+    """抓不到数据时不出 sheet，也不许抛（报表不能因此挂掉）。"""
+    sheets = G.group_sheets([], {"groups": {}}, "BS", timeout_rows=None)
+    assert not any("即将超时" in k for k in sheets)
+
+
+def test_only_shein_stores_attempt():
+    """TEMU 店不抓（TEMU 是另一套取消机制）。"""
+    assert G._fetch_timeouts("BHY", log=lambda *_: None) == []
+    assert G._fetch_timeouts("BEL", log=lambda *_: None) == []
+
+
+def test_subject_mapping():
+    """主体推断：BS→TELALEO、BANGL→BAN，其余同名。"""
+    # 用不联网的方式验证映射逻辑：把 fetch_timeouts 打桩
+    import shein_timeout_watch as _W
+    seen = {}
+    orig = _W.fetch_timeouts
+
+    def fake(store, subj, log=print, **_):
+        seen[store] = subj
+        return []
+
+    _W.fetch_timeouts = fake
+    try:
+        G._fetch_timeouts("BS", log=lambda *_: None)
+        G._fetch_timeouts("BANGL", log=lambda *_: None)
+        G._fetch_timeouts("BD", log=lambda *_: None)
+    finally:
+        _W.fetch_timeouts = orig
+    assert seen["BS"] == "TELALEO"
+    assert seen["BANGL"] == "BAN"
+    assert seen["BD"] == "BD"

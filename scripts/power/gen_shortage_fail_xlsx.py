@@ -562,6 +562,24 @@ STORE_PRESALE = ("BHY", "BEL")
 PW_ONLY_STORES = ("BE",)
 
 
+def _fetch_timeouts(store: str, subject: str = "", log=print) -> list:
+    """抓该店「即将发货超时取消」的行（2026-12-04 加）。
+
+    只有 SHEIN 店有意义（TEMU 的时间字段不同，且 TEMU 取消是另一套机制）。
+    `subject` 留空时自动按店名推（BS→TELALEO、BD→BD、BAN→BAN、BE→BE）。
+    任何异常都向上抛，由调用方兜成"不出这张 sheet"。
+    """
+    st = str(store or "").strip().upper()
+    if st not in ("BS", "BANGL", "BSGL", "BD", "BAN", "BE"):
+        return []
+    subj = str(subject or "").strip() or {
+        "BS": "TELALEO", "BSGL": "TELALEO", "BANGL": "BAN",
+    }.get(st, st)
+    import shein_timeout_watch as W  # noqa: PLC0415
+    rows = W.fetch_timeouts(st, subj, log=log)
+    return W.classify(rows)
+
+
 def has_hx_sheet(store: str) -> bool:
     """该店的表要不要出「恒信仓」sheet（纯函数）。BE 不出，其余照旧。"""
     return str(store or "").strip().upper() not in PW_ONLY_STORES
@@ -656,9 +674,12 @@ def _pct_cols():
     return {"帕沃尔仓": {"qty": 0, "orders": 0}, "恒信仓": {"qty": 0, "orders": 0}}
 
 
-def group_sheets(rows: list, split: dict, store: str) -> dict:
+def group_sheets(rows: list, split: dict, store: str, timeout_rows: list | None = None) -> dict:
     """★ 2026-11-10 用户令（贴图定稿）：每店一张表 → sheet 名 = `<店> 恒信仓` / `<店> 帕沃尔仓`
     / `<店> 缺货` / `失败订单`。
+
+    `timeout_rows`（2026-12-04 加）：SHEIN 店「即将发货超时取消」的行，
+    由 `shein_timeout_watch.fetch_timeouts` + `classify` 产出；只取紧迫的三档。
 
     三个仓 sheet 直接来自 split 的三组（HX / PW / MISS），每单一行；
     末尾再加一行「合计」，并按「占拆分比」给出该单件数在本店该仓总量里的占比
@@ -782,6 +803,23 @@ def group_sheets(rows: list, split: dict, store: str) -> dict:
                       "占拆分比": "100.0%" if tot_qty else ""},
             "side": sd,
         }
+
+    # ★★ 2026-12-04 用户令：多加一张「即将超时」sheet（只 SHEIN 店有）。
+    #   背景：SHEIN 平台对未及时处理的订单会**自动取消**，而 order-list 不返回
+    #   截止时间，必须逐批调 order-detail 取 `timeOutList`（详见 shein_timeout_watch）。
+    #   口径：只列 **紧急 / 已超时 / 提醒** 三档（<=24h），「正常」的几千单不进表
+    #   —— 那是噪音，人工要看的是"今天不处理就要没了"的那几单。
+    #   拿不到数据就**不出这张 sheet**（绝不因为报表少一行把 report 拖挂）。
+    ts_rows = timeout_rows or []
+    if ts_rows:
+        keep = [r for r in ts_rows if r.get("级别") in ("已超时", "紧急", "提醒")]
+        if keep:
+            out["%s 即将超时" % store] = {
+                "rows": keep,
+                "total": {"参考单号": "合计", "平台SKU": "%d 单" % len(keep),
+                          "件数": sum(int(r.get("件数") or 0) for r in keep)},
+                "side": "timeout",
+            }
     return out
 
 
@@ -817,7 +855,11 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
     PW_EXTRA = ["仓库"]           # 帕沃尔仓多一列：加州3仓 / kansas仓
     PW_EXTRA_WIDTH = [14]
     WH_FILL = {"HX": "DDEBF7", "PW": "E2EFDA", "MISS": "FCE4E4", "PRESALE": "FFF2CC",
-               "PRESALE15": "FDE9D9"}
+               "PRESALE15": "FDE9D9", "timeout": "FFD9D9"}
+    # ★ 2026-12-04：「即将超时」sheet 的列（要让人工一眼看出"还剩几小时、哪个单"）。
+    #   顺序按处理优先级：单号 → 状态 → 截止时间 → 剩余 → 级别。
+    TIMEOUT_COLS = ["参考单号", "平台SKU", "状态", "截止时间", "剩余小时", "级别"]
+    TIMEOUT_WIDTH = [26, 26, 10, 20, 10, 10]
 
     hdr_fill = PatternFill("solid", fgColor="1F4E79")
     hdr_font = Font(color="FFFFFF", bold=True, size=11)
@@ -831,6 +873,9 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
         order.append("%s 预售" % store)      # D 组（2026-11-12 用户令；2026-11-19 起按面板判）
     if has_presale15(store):
         order.append("%s 15天预售" % store)  # ★ 2026-11-19 用户令：15 天预售单独一张
+    # ★ 2026-12-04：即将超时放在失败订单**之前**（它最急，要第一眼看到）
+    if "%s 即将超时" % store in sheets:
+        order.append("%s 即将超时" % store)
     order.append("失败订单")
     for name in order:
         ws = wb.create_sheet(name)
@@ -851,6 +896,10 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
             if blk.get("side") in ("PRESALE", "PRESALE15"):
                 cols += ["备注"]
                 widths += [58]
+            # ★ 2026-12-04：「即将超时」有自己的列（截止时间/剩余小时/级别）
+            if blk.get("side") == "timeout":
+                cols = list(TIMEOUT_COLS)
+                widths = list(TIMEOUT_WIDTH)
         ws.append(cols)
         for c in range(1, len(cols) + 1):
             cell = ws.cell(row=1, column=c)
@@ -917,6 +966,11 @@ def main() -> int:
                          "★ 2026-11-18：给了就以它为准判恒信成功/失败 —— 公开 OpenAPI "
                          "滞后（accounts 全空）时不许把已发出的单报成「查无此单」")
     ap.add_argument("--out", default="", help="输出 xlsx")
+    # ★ 2026-12-04：SHEIN「即将发货超时取消」sheet 用的主体（缺省按店名推）
+    ap.add_argument("--timeout-subject", default="",
+                    help="抓即将超时用的 SHEIN 主体（BS→TELALEO；缺省自动推）")
+    ap.add_argument("--no-timeout-sheet", action="store_true",
+                    help="不出「即将超时」sheet（排障/离线跑用）")
     a = ap.parse_args()
 
     split = _load(a.split, {})
@@ -946,12 +1000,21 @@ def main() -> int:
     hx_count = _load(a.hx_count_check, {}) if a.hx_count_check else None
     hx_ship_res = _load(a.hx_ship_res, {}) if a.hx_ship_res else None
 
+    # ★ 2026-12-04：SHEIN 店「即将发货超时取消」——现抓，失败不影响出表。
+    timeout_rows = []
+    if not getattr(a, "no_timeout_sheet", False):
+        try:
+            timeout_rows = _fetch_timeouts(a.store, a.timeout_subject, log=print)
+        except Exception as e:  # noqa: BLE001
+            print("[WARN] 即将超时抓取失败（%s）→ 本表不出该 sheet" % str(e)[:120])
+
     sheets = build(a.store, split, hwc, idx, hx_oms=hx_oms,
                    hx_shipped=a.hx_shipped,
                    hx_shipped_ords=shipped_ords, hx_count=hx_count,
                    hx_ship_res=hx_ship_res)
     # ★ 2026-11-10：三个仓 sheet（<店> 恒信仓 / <店> 帕沃尔仓 / <店> 缺货）+ 失败订单
-    sheets.update(group_sheets(sheets.get("失败订单") or [], split, a.store))
+    sheets.update(group_sheets(sheets.get("失败订单") or [], split, a.store,
+                               timeout_rows=timeout_rows))
     out = a.out or os.path.join(_HERE, "out", time.strftime("%Y-%m-%d"),
                                 "%s_缺货与失败订单_%s.xlsx"
                                 % (a.store, time.strftime("%Y%m%d")))
