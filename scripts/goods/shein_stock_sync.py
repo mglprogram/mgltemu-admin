@@ -515,7 +515,12 @@ _RT_CACHE: dict = {}
 
 
 def _recipe_target_styles(rules_path=None) -> set:
-    """拆解规则里的目标款（归一成 `款-套系` 小写），用于「组合款组件为 0」的判定。"""
+    """「靠别的款供库存」的目标款（归一成 `款-套系` 小写），用于组件为 0 的判定。
+
+    包括两类（2026-12-04 用户：BD 的 H103903-2B1.1 借不到 2B 就该清）：
+      · recipes 里的 target（拆解：组件为 0 组不出来）
+      · borrow 里的 target（替发：来源款也是 0，借不到）
+    """
     p = Path(rules_path or RULES_PATH)
     key = str(p)
     if key in _RT_CACHE:
@@ -524,8 +529,10 @@ def _recipe_target_styles(rules_path=None) -> set:
     try:
         cfg = json.loads(p.read_text(encoding="utf-8"))
         for _, seg in (cfg.get("by_store") or {}).items():
-            for r in seg.get("recipes") or []:
-                t = str(r.get("target") or "").strip().lower()
+            names = [r.get("target") for r in seg.get("recipes") or []]
+            names += [b.get("target") for b in seg.get("borrow") or []]
+            for t in names:
+                t = str(t or "").strip().lower()
                 if not t:
                     continue
                 k = _style_key(t)
