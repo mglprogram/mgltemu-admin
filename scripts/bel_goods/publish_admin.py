@@ -650,6 +650,48 @@ def gate_present() -> bool:
     return "temu_admin_gate_ok" in html
 
 
+def write_data_manifest(dst: Path) -> int:
+    """给 `dist/data` 里每个 JSON 写一份指纹清单 `_meta.json`。
+
+    ★ 2026-12-04（用户口径：「不要一个面板更新了所有页面都提醒，只提醒真正更新了
+      数据的那一页」）：前端 `useDataVersionCheck` 轮询的就是这个文件 ——
+      它把每个 JSON 的 sha1 报出来，页面只比对**自己用到的**那几个，
+      变了才提示刷新。
+
+      - sha1 取的是**内容**（不是构建时间），所以 `--data-only` 只换 JSON 也能被察觉；
+      - 只统计 `*.json`，跳过 `_meta.json` 自己，避免"写完自己又变"的循环；
+      - 失败不阻断发布（前端拿不到清单就不提示，正文功能不受影响）。
+    """
+    import hashlib  # noqa: PLC0415
+
+    files: dict[str, dict] = {}
+    try:
+        for f in sorted(dst.glob("*.json")):
+            if f.name == "_meta.json":
+                continue
+            try:
+                raw = f.read_bytes()
+            except OSError:
+                continue
+            st = f.stat()
+            files[f.name] = {
+                "sha1": hashlib.sha1(raw).hexdigest()[:16],
+                "bytes": st.st_size,
+                "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+            }
+        manifest = {
+            "generatedAt": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "files": files,
+        }
+        (dst / "_meta.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        return len(files)
+    except Exception as e:  # noqa: BLE001
+        print(f"   [warn] 数据指纹清单 _meta.json 生成失败（不阻断发布）：{str(e)[:120]}")
+        return 0
+
+
 def sync_data_to_dist() -> None:
     """把 public/data/*.json 覆盖到 dist/data/（给 `--data-only` 用：不重构建前端，只换数据）。
 
@@ -673,6 +715,10 @@ def sync_data_to_dist() -> None:
         shutil.copy2(f, dst / f.name)
         n += 1
     ok(f"数据已同步到 dist/data（{n} 个 JSON，不动前端产物）")
+    # 同步完立刻写指纹清单（前端按「本页用到的文件」比对，见 useDataVersionCheck）
+    m = write_data_manifest(dst)
+    if m:
+        print(f"   数据指纹清单已生成：_meta.json（{m} 个文件）")
 
 
 def deploy(production: bool) -> str:
