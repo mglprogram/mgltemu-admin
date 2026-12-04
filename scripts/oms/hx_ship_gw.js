@@ -249,6 +249,90 @@ function autoOpenOms() {
  *
  * 判据（只做最轻的探测）：对所有 CDP 端口扫 `xlwms` 页，连上后 3 秒内能 eval 出 `1+1` 即视为活。
  */
+/**
+ * 在**已开着**的 OMS 店铺窗口里，用 CDP 直接新开一张 OMS 页（不关窗、不重启）。
+ *
+ * ★★ 2026-12-04 真机事故（七店 hx_ship 全灭的直接原因）：
+ *   当天 OMS 窗口 `TK-Savonire-YJF` **一直开着**（端口在、进程活），但窗口里
+ *   **根本没有 oms.xlwms.com 页** —— 只剩 `seller-us.tiktok.com/homepage`。
+ *   于是 `L.attach()` 永远找不到页（它是按 URL 找页的），三级自愈全部落空：
+ *     ① `autoOpenOms()` → `ziniao-cli store open` 对**已开**的窗口回 `reused:true`，
+ *        **不会开新页**（2026-11-25 的注释就记过这个坑）；
+ *     ② `reviveOmsWindow()` → 它只在「找到了 OMS 页但页卡死」时才动手，
+ *        当前**一页都没有** ⇒ `dead=[]` ⇒ 直接 return false，什么也不做；
+ *     ③ 重试 N 次 → 还是没页。
+ *   代价：BHY 卡 1374s、BEL 卡 1878s，六店 423 单恒信货全部没进领星。
+ *
+ * ⇒ 补这条「第 1.5 级」自愈：**窗口活着但没有 OMS 页**时，直接在该窗口的 CDP
+ *   端口上 `PUT /json/new?<url>` 开一张（Chromium 新版 GET /json/new 会 405，
+ *   必须 PUT —— 与 `ziniao_store.open_tab` 同一个坑）。
+ *   选端口：优先挑「唯一那个 ziniaobrowser 端口」；有多扇紫鸟窗口时，
+ *   只挑 `autoOpenOms` 对应的 storeId 那扇（浏览器级 `/json/version` 的
+ *   `webSocketDebuggerUrl` 里带不进 storeId，所以按 `userDataDir` 的窗口名过滤。
+ *   探不到窗口名时退回：挑**最后一个**含非 about:blank 页的端口，并把它记进日志）。
+ *
+ * 返回 true = 新页已开（调用方仍需再 attach 一次，因为页面要加载才拿得到 oms-token）。
+ */
+async function openOmsTabInLiveWindow() {
+  const http = require('http');
+  const httpReq = (port, p, method) => new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, path: p, method: method || 'GET',
+                               timeout: 8000 }, (res) => {
+      let b = '';
+      res.on('data', (d) => { b += d; });
+      res.on('end', () => resolve({ status: res.statusCode, body: b }));
+    });
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.end();
+  });
+
+  let ports = [];
+  // ⚠ 这里必须走 `L.U`（cdp-upload 的工具集），**不是** `L` 本身 ——
+  //   `L`（lingxing-oms-order-edit-api/scripts/lib.js）只导出
+  //   {U, sleep, attach, prepare, run, ...}，没有 findCdpPorts。
+  //   2026-12-04 第一版写成 `L.findCdpPorts()` 直接抛 TypeError，
+  //   被 try/catch 吞成 ports=[]，日志显示"没有任何 CDP 端口"—— 假象。
+  try { ports = await L.U.findCdpPorts(); } catch (e) { ports = []; }
+  if (!ports.length) {
+    log('[attach] 没有任何 CDP 端口（紫鸟客户端没起来？）');
+    return false;
+  }
+
+  const OMS_URL = 'https://oms.xlwms.com/platform/order/list';
+  for (const port of ports) {
+    const r = await httpReq(port, '/json/list', 'GET');
+    if (!r || !r.body) continue;
+    let list = [];
+    try { list = JSON.parse(r.body); } catch (e) { continue; }
+    const pages = list.filter((t) => t.type === 'page');
+    if (!pages.length) continue;                       // 扩展/worker 端口，跳过
+    // 已经有 OMS 页就不是本函数的活（卡死那种归 reviveOmsWindow）
+    if (pages.some((t) => (t.url || '').indexOf('oms.xlwms.com') >= 0)) continue;
+
+    // Chromium 新版必须 PUT；GET 直接 405（2026-10-29 实测，见 ziniao_store.open_tab）
+    const enc = encodeURIComponent(OMS_URL);
+    const newr = await httpReq(port, '/json/new?' + enc, 'PUT');
+    if (newr && newr.status === 200) {
+      let tid = '';
+      try { tid = String((JSON.parse(newr.body) || {}).id || ''); } catch (e) { tid = ''; }
+      log('[attach] 窗口 %s 里没有 OMS 页 → 已用 CDP 新开一张（target=%s）',
+          port, tid.slice(0, 12));
+      return true;
+    }
+    // 某些版本仍接受 GET
+    const newr2 = await httpReq(port, '/json/new?' + enc, 'GET');
+    if (newr2 && newr2.status === 200) {
+      log('[attach] 窗口 %s 里没有 OMS 页 → GET /json/new 新开一张', port);
+      return true;
+    }
+    log('[attach] 端口 %s 新开 OMS 页失败（PUT=%s GET=%s）',
+        port, newr && newr.status, newr2 && newr2.status);
+  }
+  log('[attach] 所有 CDP 端口都没有可用的紫鸟店铺窗口');
+  return false;
+}
+
 async function reviveOmsWindow() {
   const { execFileSync } = require('child_process');
   const http = require('http');
@@ -265,7 +349,7 @@ async function reviveOmsWindow() {
 
   // ① 找出所有 oms 页，逐个探活
   let ports = [];
-  try { ports = await L.findCdpPorts(); } catch (e) { ports = []; }
+  try { ports = await L.U.findCdpPorts(); } catch (e) { ports = []; }
   const dead = [];
   for (const port of ports) {
     const raw = await httpGet(port, '/json/list');
@@ -276,9 +360,9 @@ async function reviveOmsWindow() {
       if (t.type !== 'page' || (t.url || '').indexOf('oms.xlwms.com') < 0) continue;
       let alive = false;
       try {
-        const ws = await L.connect(t.webSocketDebuggerUrl);
+        const ws = await L.U.connect(t.webSocketDebuggerUrl);
         alive = await Promise.race([
-          L.evaluate(ws, '1+1').then((v) => v === 2),
+          L.U.evaluate(ws, '1+1').then((v) => v === 2),
           new Promise((ok) => setTimeout(() => ok(false), 3000)),
         ]);
         try { ws.close(); } catch (e) { /* ignore */ }
@@ -795,6 +879,22 @@ async function main() {
           await L.sleep(6000);
           att = await L.attach({ tries: 1 });
           if (att) log('[attach] 第 %d 次重试连上了（port=%s）', n + 1, att.port);
+        }
+      }
+      // ★★ 2026-12-04 新增「第 1.5 级」自愈：窗口活着但**没有 OMS 页**。
+      //   当天七店全灭就是这个形态：窗口在、端口在，里面只剩 TikTok 首页。
+      //   上面 `store open` 对已开窗口回 `reused:true` 不开新页；
+      //   下面 `reviveOmsWindow` 只处理"有页但卡死"，一页没有时它直接 return false。
+      //   ⇒ 先直接 CDP 开一张，能开就不用走关窗重启（对用户页面零影响）。
+      if (!att) {
+        const tabbed = await openOmsTabInLiveWindow();
+        if (tabbed) {
+          log('[attach] 已在活窗口里新开 OMS 页 → 等它加载后重试 attach');
+          for (let n = 0; n < 8 && !att; n++) {
+            await L.sleep(6000);
+            att = await L.attach({ tries: 1 });
+            if (att) log('[attach] 新页第 %d 次连上了（port=%s）', n + 1, att.port);
+          }
         }
       }
       // ★ 2026-11-25 补第 2 级自愈：窗口「开着」但页面渲染进程卡死时，上面那条
