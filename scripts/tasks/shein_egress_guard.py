@@ -70,8 +70,14 @@ def probe(subject: str, tries: int = 3):
     return "not_whitelisted", ip or last[:160]
 
 
-def add_whitelist(cidr: str = "") -> int:
-    """调 shein_whitelist.py 加白：给网段就加网段，否则加**当前出口 IP**。"""
+def add_whitelist(cidr: str = "", account: str = "") -> int:
+    """调 shein_whitelist.py 加白：给网段就加网段，否则加**当前出口 IP**。
+
+    ★ 2026-12-05：`account` 是**主体名**（TELALEO / BD / BAN / BE）。SHEIN 的 IP 白名单
+      **按主体分开**（`config.shein_openapi_portal.accounts`）。原来只给默认账号加白，
+      于是 BAN / BE / BD 照样 `openapi00002` —— 12-05 04:00 那班 BAN、BE 两店导表失败、
+      split 停链就是这个原因（03:50 的 guard 报告「BAN 不通」也是它）。
+    """
     script = os.path.join(SKILL, "scripts", "shein_whitelist.py")
     if not os.path.exists(script):
         print("❌ 找不到 %s" % script)
@@ -80,6 +86,8 @@ def add_whitelist(cidr: str = "") -> int:
     cmd = [sys.executable, script, "add"]
     if cidr:
         cmd += ["--ips", cidr]
+    if account:
+        cmd += ["--account", account]
     print("→ 执行：%s" % " ".join(cmd))
     return subprocess.call(cmd)
 
@@ -244,7 +252,17 @@ def main() -> int:
                   "，或人工去 https://open.sheincorp.com/backstage/white-list 加白。")
             rc = 2
         else:
-            frc = add_whitelist(a.cidr)
+            frc = 0
+            if a.cidr:
+                # 显式加网段（人工决定）：只对默认账号生效，别拿一个 /24 去灌所有主体
+                frc = add_whitelist(a.cidr)
+            else:
+                # 逐主体加白：白名单按主体分账号，只加默认账号等于没修
+                for s in sorted(bad):
+                    print("\n—— 加白：主体 %s ——" % s)
+                    _r = add_whitelist("", account=s)
+                    if _r != 0:
+                        frc = _r
             if frc != 0:
                 print("❌ 加白失败（rc=%s）—— 多半是开放平台后台登录过不去（验证码/密码变更）"
                       % frc)
