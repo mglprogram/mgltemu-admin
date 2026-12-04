@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import subprocess
 import sys
 import time
@@ -634,6 +635,18 @@ def apply_rules(panel: dict, store: str, rules_path: Path = None) -> dict:
         if kk:
             no_borrow.append(kk)
 
+    # 「带数字后缀」的变体（用户 2026-12-04）：
+    #   套系名形如 `2B1.1` / `5SetB1.1` / `6SetA1.2` / `103903-2B1` —— 这类是**衍生款**，
+    #   只能单向「衍生款 ← 母款」，**绝不能反向**（母款不去借衍生款的货，衍生款之间也不互借）。
+    #   判据：套系名里含「数字+点+数字」（1.1 / 1.2）或「字母/Set 后面直接跟数字」（2B1、6SetA1.2 已含）。
+    _SUFFIX_RE = re.compile(r"(\d+\.\d+$)|([A-Za-z]\d+$)", re.I)
+
+    def _is_derived(style) -> bool:
+        k = _style_key(style)
+        if not k:
+            return False
+        return bool(_SUFFIX_RE.search(str(k[1])))
+
     def _blocked(style) -> bool:
         k = _style_key(style)
         return any(k in grp for grp in no_borrow) if k else False
@@ -642,6 +655,22 @@ def apply_rules(panel: dict, store: str, rules_path: Path = None) -> dict:
         if _blocked(br.get("target")) or any(_blocked(s) for s in (br.get("sources") or [])):
             print("[rules] 跳过替发（禁借组）：%s ← %s" % (br.get("target"), br.get("sources")))
             continue
+        # 衍生款规则一律按**单向**处理（target 借 sources，不并组、不反向）
+        # 但「规则里混了衍生款来源」时只**剔除那些来源**，不把整条规则降级成单向——
+        # 例：202504-5SetB ← [5SetA, 5SetE, 5SetB1.1]，母款照常借 5SetA/5SetE，
+        #     只是不许借 5SetB1.1（衍生款的货不该回流给母款）。
+        _src = [s for s in (br.get("sources") or []) if not _is_derived(s)]
+        if _is_derived(br.get("target")):
+            sized_rules.append(dict(br, sizes=br.get("sizes") or []))
+            print("[rules] 单向替发（数字后缀衍生款）：%s ← %s"
+                  % (br.get("target"), br.get("sources")))
+            continue
+        if len(_src) != len(br.get("sources") or []):
+            print("[rules] 剔除衍生款来源：%s ← %s（保留 %s）"
+                  % (br.get("target"), br.get("sources"), _src))
+            br = dict(br, sources=_src)
+            if not _src:
+                continue
         if br.get("sizes"):
             sized_rules.append(br)
             continue
