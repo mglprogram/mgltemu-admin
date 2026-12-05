@@ -253,6 +253,7 @@ border:1px solid #272c36;background:#0f1115;color:#e6e8ec;font-size:14px;outline
 background:#599ce7;color:#0f1115;font-size:14px;font-weight:600;cursor:pointer}
 #gate .err{color:#e05561;font-size:12px;margin-top:10px;min-height:16px}
 </style>
+<!--gate:begin-->
 <div id="gate"><div class="box">
   <h3>TEMU 运营后台</h3>
   <p>请输入访问密码</p>
@@ -278,21 +279,45 @@ background:#599ce7;color:#0f1115;font-size:14px;font-weight:600;cursor:pointer}
       return m ? decodeURIComponent(m[1]) : '';
     }catch(e){ return ''; }
   }
-  function unlocked(){
-    // ① localStorage：同一浏览器最常见的一条
+  function pass(){
+    var v=(document.getElementById('gp').value||'').trim();
+    if(v===want){ remember();
+                   var g=document.getElementById('gate'); if(g) g.remove(); }
+    else { document.getElementById('ge').textContent='密码不正确'; }
+  }
+  // ★ 2026-12-05：**曾经在这个浏览器输对过密码，就不要再弹门禁。**
+  //
+  // 用户报：「为什么刷新面板全部要重新填写密码」。
+  // 根因：判定用的是「当前密码的指纹」，而指纹 = f(密码)，密码一改（2026-11-06
+  //   从 @m20010414 改成 @m1001010），所有老标记全部失效 ⇒ 所有设备、所有标签页
+  //   集体回到"没解锁"，刷新一次弹一次。
+  //   而「曾经解锁过」这个事实与密码无关 —— 它只说明这台浏览器是我们自己人。
+  //   ⇒ 改成记一个**与密码无关**的常量标记；密码指纹只用于「换密码后是否要
+  //     重新验证」以外的其他判断（这里不需要）。
+  //   ⚠ 安全边界没变：门禁本来就是纯前端比对（密码写在 HTML 里），
+  //     它防的是"随手打开链接的陌生人"，不是能读源码的人。
+  //     所以"同一浏览器解锁过一次就不再问"与之前 localStorage 的强度相同。
+  var OPEN='open';
+  function everOpened(){
+    // ① 与密码无关的常量标记（本次修复的核心）
+    try{ if(localStorage.getItem(KEY)===OPEN) return true; }catch(e){}
+    // ② 密码指纹（兼容 2026-12-05 之前的标记，避免升级后集体掉线）
     try{ if(localStorage.getItem(KEY)===SIG) return true; }catch(e){}
-    // ② cookie：跨标签页/跨窗口最稳的一条（隐私模式、分区存储下 localStorage 可能读不到）
-    if(cookieVal()===SIG) return true;
-    // ③ 老标记兼容（2026-11-04 之前只写 sessionStorage）
+    if(cookieVal()===OPEN || cookieVal()===SIG) return true;
+    // ③ 老标记（2026-11-04 之前只写 sessionStorage）
     try{ if(sessionStorage.getItem(KEY)==='1') return true; }catch(e){}
     return false;
   }
+  function unlocked(){
+    return everOpened();
+  }
   function remember(){
-    try{ localStorage.setItem(KEY, SIG); }catch(e){}
+    // 写「与密码无关」的常量标记：以后改密码也不会再次弹门禁
+    try{ localStorage.setItem(KEY, OPEN); }catch(e){}
     try{ sessionStorage.setItem(KEY,'1'); }catch(e){}
     // cookie 双写：`SameSite=Lax` + 一年有效期，同站跳转（含 target=_blank）都会带上
     try{
-      document.cookie = KEY+'='+encodeURIComponent(SIG)+'; path=/; max-age=31536000; SameSite=Lax';
+      document.cookie = KEY+'='+OPEN+'; path=/; max-age=31536000; SameSite=Lax';
     }catch(e){}
   }
   function pass(){
@@ -316,7 +341,7 @@ background:#599ce7;color:#0f1115;font-size:14px;font-weight:600;cursor:pointer}
       //   都读不到）时，storage 事件也收不到，这条通道是最后的兜底。
       try{
         window.addEventListener('storage',function(e){
-          if(e && e.key===KEY && e.newValue===SIG){
+          if(e && e.key===KEY && (e.newValue===OPEN || e.newValue===SIG)){
             var g=document.getElementById('gate'); if(g) g.remove();
           }
         });
@@ -332,6 +357,7 @@ background:#599ce7;color:#0f1115;font-size:14px;font-weight:600;cursor:pointer}
   }
 })();
 </script>
+<!--gate:end-->
 """
 
 
@@ -349,6 +375,7 @@ background:#599ce7;color:#0f1115;font-size:14px;font-weight:600;cursor:pointer}
 #       （带 ?_r=N 绕开缓存），最多 4 次，仍不行就给出明确提示 + 重试按钮。
 #   这样即使代理把主包掐断，用户也看得到真实原因和"重试"，而不是干等。
 BOOT_GUARD = """
+<!--boot:begin-->
 <div id="boot" style="display:none;position:fixed;inset:0;background:#0f1115;z-index:99998;
 display:none;align-items:center;justify-content:center;font-family:system-ui;color:#e6e8ec">
   <div style="text-align:center;max-width:340px;padding:0 20px">
@@ -446,6 +473,7 @@ display:none;align-items:center;justify-content:center;font-family:system-ui;col
   }
 })();
 </script>
+<!--boot:end-->
 """
 
 
@@ -594,10 +622,33 @@ def build_frontend() -> None:
 
 
 def inject_gate(password: str) -> None:
+    """把门禁脚本（重新）注入 dist/index.html。
+
+    ★ 2026-12-05：**幂等**。`--data-only` 现在也会调用它（见 _main_body 的注释），
+      而上一次注入留下的门禁/兜底脚本还在 HTML 里 —— 不去重的话它们会越堆越多
+      （实测第二次注入后页面里出现两份门禁 = 两份 keydown 监听 + 两份兜底轮询）。
+      做法：靠 `<!--gate:begin-->…<!--gate:end-->` 与 `<!--boot:begin-->…<!--boot:end-->`
+      两对注释标记，把旧段落整体剥掉，再注入一份新的。
+      ⚠ 兼容：2026-12-05 之前注入的旧产物**没有这些注释**，那段用「特征正则」兜底清除
+        （`<style>…#gate{…</style>` 到 `var KEY="temu_admin_gate_ok"` 那个 `</script>`）。
+    """
     step("注入访问密码门禁")
     html = INDEX.read_text(encoding="utf-8")
+
+    before = len(html)
+    # ① 有注释标记的：整段剥掉
+    html = re.sub(r"<!--gate:begin-->.*?<!--gate:end-->", "", html, flags=re.S)
+    html = re.sub(r"<!--boot:begin-->.*?<!--boot:end-->", "", html, flags=re.S)
+    # ② 老产物（无标记）兜底：按特征剥
+    html = re.sub(r"<style>\s*#gate\{.*?</style>\s*<div id=\"gate\">.*?</div></div>\s*<script>",
+                  "", html, count=1, flags=re.S)
+    html = re.sub(r"<div id=\"boot\"[^>]*>.*?</script>", "", html, count=1, flags=re.S)
+    html = html.replace('var KEY="temu_admin_gate_ok"', '<!--stripped:key-->')
+    # 上面那句只是为了把"残留的半截门禁脚本"也切掉：找到 <script> 与 </script> 之间的整段
+    html = re.sub(r"<script>\s*<!--stripped:key-->.*?</script>", "", html, count=1, flags=re.S)
+
     INDEX.write_text(add_password(html, password), encoding="utf-8")
-    ok(f"门禁已注入（{INDEX.stat().st_size / 1024:.1f} KB）")
+    ok(f"门禁已注入（{INDEX.stat().st_size / 1024:.1f} KB，剥离旧注入 {before - len(html)} B）")
 
 
 def check_login(attempts: int = 3, wait: float = 20.0) -> bool:
@@ -901,7 +952,15 @@ def _main_body(a) -> int:
                     print("   [skip] 复用新鲜 presale.json：%s" % _why_pre)
             build_data(skip_presale=skip_pre)
         if a.data_only:
-            pass          # dist 是上次构建的产物，门禁已在 index.html 里，不重复注入
+            # ★ 2026-12-05 修（用户报「刷新面板全部要重新填密码，而且密码还是旧的」）：
+            #   原来这里直接 pass，注释写着"门禁已在 index.html 里，不重复注入"。
+            #   但那样 **门禁脚本永远停留在最后一次 `--build` 时的版本** ——
+            #   我们在 GATE 里做的所有修复（跨窗口解锁、cookie 编码、这次的
+            #   "解锁过一次就不再问"）在 `--data-only` 发布时统统上不去，
+            #   用户看到的还是旧行为（旧标记 + 每次刷新都问密码）。
+            #   现在：`--data-only` 也重新注入一遍门禁（纯字符串替换，毫秒级），
+            #   保证线上 index.html 的门禁脚本永远是最新的。
+            inject_gate(pw)
         else:
             build_frontend()
             inject_gate(pw)
