@@ -257,8 +257,8 @@ background:#599ce7;color:#0f1115;font-size:14px;font-weight:600;cursor:pointer}
 <div id="gate"><div class="box">
   <h3>TEMU 运营后台</h3>
   <p>请输入访问密码</p>
-  <input id="gp" type="password" placeholder="密码" autocomplete="current-password">
-  <button id="gb">进入</button>
+  <input id="gp" type="password" placeholder="密码密码" autocomplete="current-password">
+  <button id="gb">进入进入</button>
   <div class="err" id="ge"></div>
 </div></div>
 <script>
@@ -636,16 +636,59 @@ def inject_gate(password: str) -> None:
     html = INDEX.read_text(encoding="utf-8")
 
     before = len(html)
-    # ① 有注释标记的：整段剥掉
+    # ① 有注释标记的：整段剥掉（**带 `flags=re.S`** —— `.*?` 默认不跨行，
+    #    漏了这个 flag 就只会删掉第一行，剩下的 `<!--gate:end-->` 变成孤儿标记，
+    #    每次注入再多一行空行、最终把注释挤出页面正文。实测长度每次 +5B）
     html = re.sub(r"<!--gate:begin-->.*?<!--gate:end-->", "", html, flags=re.S)
     html = re.sub(r"<!--boot:begin-->.*?<!--boot:end-->", "", html, flags=re.S)
-    # ② 老产物（无标记）兜底：按特征剥
-    html = re.sub(r"<style>\s*#gate\{.*?</style>\s*<div id=\"gate\">.*?</div></div>\s*<script>",
-                  "", html, count=1, flags=re.S)
-    html = re.sub(r"<div id=\"boot\"[^>]*>.*?</script>", "", html, count=1, flags=re.S)
-    html = html.replace('var KEY="temu_admin_gate_ok"', '<!--stripped:key-->')
-    # 上面那句只是为了把"残留的半截门禁脚本"也切掉：找到 <script> 与 </script> 之间的整段
-    html = re.sub(r"<script>\s*<!--stripped:key-->.*?</script>", "", html, count=1, flags=re.S)
+    # 孤儿标记（上一次没删干净留下的）
+    html = re.sub(r"<!--(?:gate|boot):(?:begin|end)-->", "", html)
+
+    # ② **兜底清扫（幂等，保证收敛）**：把页面上任何"门禁/兜底"的残留都扫干净。
+    #
+    #    ★ 2026-12-05 修（用户截图：页面顶部横着一条源码文本）。历史上出现过两种半截残留：
+    #      a) `<script>` 开标签被删、JS 正文裸露成文本；
+    #      b) 脚本块被删、`<div id="gate">` 与 `<style>#gate{…}` 留在 body 里。
+    #      上一版正则 `.*?</div></div>` 会在 `#ge` 那个空 div 处**提前收尾**，
+    #      结果 a) 没清掉。现在改成逐类清扫，且**每次都做**（不是只在识别到残留时）：
+    #        · 删掉所有内含 `var KEY=` 的 `<script>…</script>`
+    #        · 删掉所有内含 `__TEMU_BOOTED__` 的 `<script>…</script>`
+    #        · 删掉裸在 HTML 里的门禁 IIFE 正文（`(function(){` 到 `})();`）
+    #        · 删掉门禁样式 `<style>…#gate{…</style>`（含被 `<script>` 标签误伤后的残片）
+    #        · 删掉 `<div id="gate">` / `<div id="boot">` 到下一个 `<script>` 之前的 DOM
+    def _strip_scripts(text: str, needle: str) -> str:
+        """删掉**含 needle** 的 `<script>…</script>` 整块。
+
+        ⚠ 不能写成「从头扫到第一个含 needle 的块」那种带 `(?:(?!</script>)…)`
+          的正则：块很短时会先匹配到**别的** script 正文，把正常脚本一起吞掉。
+          正确做法：逐个 script 块检查，只删命中的那个。
+        """
+        def repl(m: re.Match) -> str:
+            return "" if needle in m.group(0) else m.group(0)
+        return re.sub(r"<script[^>]*>[\s\S]*?</script>", repl, text)
+
+    html = _strip_scripts(html, "var KEY=")
+    html = _strip_scripts(html, "__TEMU_BOOTED__")
+    html = _strip_scripts(html, "temu_admin_gate_ok")
+    # 裸 IIFE 正文（没有 script 包裹）：从 `(function(){` 到与之配对的 `})();`
+    # ⚠ 用「找配对的 })();」而不是「到下一个 })();」—— 正文里还有别的 IIFE。
+    #   这里直接扫到 `document.getElementById('gp')` 附近的整块：以 `(function(){` 开头、
+    #   以 `\n})();` 结尾且中间含 `temu_admin_gate_ok` / `var KEY=` 的那一段。
+    html = re.sub(r"\(function\(\)\{\s*(?=[\s\S]{0,200}(?:var KEY=|temu_admin_gate_ok|<!--stripped:key-->))"
+                  r"[\s\S]*?\}\)\(\);\s*", "", html, count=1)
+    # 门禁样式：从 `<style>` + `#gate{` 开始，到 `</style>`（可能被吞掉，就到下一个标签前）
+    html = re.sub(r"<style>\s*#gate\{[\s\S]*?</style>", "", html)
+    html = re.sub(r"<style>\s*#gate\{[\s\S]*?(?=<(?:link|script|div|body|/head|!--))", "", html)
+    # 门禁 / 兜底的 DOM（连同包裹的注释标记；含 `</style>` 尾巴的残片也一并带走）
+    html = re.sub(r'<!--gate:begin-->[\s\S]*?<!--gate:end-->', "", html)
+    html = re.sub(r'<!--boot:begin-->[\s\S]*?<!--boot:end-->', "", html)
+    # ⚠ 顺序很关键：先删**带 `</style>` 的残片**（旧注入里门禁样式与 DOM 之间没有闭合），
+    #   否则下面那条以 `</head>` 为终点的正则会跨过它、把整段之后的正常内容一起吞掉。
+    html = re.sub(r"<style>\s*#gate\{[\s\S]*?</style>", "", html)
+    html = re.sub(r'<div id="gate">[\s\S]*?(?=<(?:script|div id="boot"|/body|/head|!--))', "", html)
+    html = re.sub(r'<div id="boot"[^>]*>[\s\S]*?(?=<(?:script|/body|/head|!--))', "", html)
+    # 最终稳压：把 `</head>` 前残留的空行收敛成一两个（每次注入都会各自贡献一个换行）
+    html = re.sub(r"\n{3,}(?=</head>)", "\n", html)
 
     INDEX.write_text(add_password(html, password), encoding="utf-8")
     ok(f"门禁已注入（{INDEX.stat().st_size / 1024:.1f} KB，剥离旧注入 {before - len(html)} B）")
