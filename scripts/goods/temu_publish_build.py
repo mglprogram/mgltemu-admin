@@ -546,12 +546,15 @@ def build_draft_save_payload(
 
     # 6) SKC / SKU（支持单 SKC 简写或 skcs 数组）
     #
-    # 多复色（用户 2026-11-27 口径）：
+    # 多复色：
     #   同一个草稿可以挂多组复色，每组一套图。但 TEMU **同一颜色只允许一个 SKC**
-    #   （两个都写「混合色」→ 第二个被静默吞掉、不报错），所以第 2 组起颜色名
-    #   自动改成「混合色1 / 混合色2 / …」依次递增，用 specId=0 的自定义值区分。
-    #   · 显式写了 color 就用写的（想手写「混合色2」也行）
-    #   · 没写 color 且是多组 → 自动按 基础色+序号 生成
+    #   （两个都写「混合色」→ 第二个被静默吞掉、不报错）。
+    #   ★ 2026-12-05 固化：早期做法是给第 2 组起自动补「混合色1/2/…」自定义色，
+    #     但自定义色 specId=0 会导致后台**不生成 SKU 行**，提交报
+    #     「Product SKU List cannot be empty」（202301/207310/102105 三次踩坑）。
+    #     现在只保留"检测重复"；若发现重复色，报错提示用户改用不同的标准色值。
+    #   · 显式写了 color 就用写的
+    #   · 没写 color 且是多组 → 沿用基础色，后面由重复检测统一报错
     skc_specs = spec.get("skcs")
     if not skc_specs:
         skc_specs = [
@@ -571,22 +574,20 @@ def build_draft_save_payload(
             if c:
                 base_color = base_color or c
         seen_colors: set[str] = set()
-        dup_idx = 0
         for pos, skc_in in enumerate(skc_specs):
             c = str(skc_in.get("color") or "").strip()
             if not c:
-                dup_idx += 1
+                # ★ 不再自动补「混合色1/2」自定义色（specId=0 → 后台无 SKU 行）。
                 c = base_color or "混合色"
-                if dup_idx > 1 or pos > 0:
-                    c = "%s%d" % (c, pos)
                 skc_in["color"] = c
                 c = str(skc_in["color"])
             if c in seen_colors:
-                n = 1
-                while "%s%d" % (c, n) in seen_colors:
-                    n += 1
-                skc_in["color"] = "%s%d" % (c, n)
-                c = str(skc_in["color"])
+                # ★ 不再自动补「混合色1/2」自定义色 —— 那会 specId=0 → 后台无 SKU 行。
+                errors.append(
+                    "多个 SKC 用了同一个颜色 %r —— TEMU 一个颜色只允许一个 SKC，"
+                    "第二个会被静默吞掉。请给每个 SKC 分配**不同的类目标准色值**。"
+                    % c
+                )
             seen_colors.add(c)
 
     spec_prop_seen: dict[tuple[int, int], dict] = {}
@@ -606,9 +607,20 @@ def build_draft_save_payload(
         if c_err:
             errors.append(c_err)
         elif c_sp:
-            # 自定义颜色（specId=0）不能进 productSpecPropertyVOS：那里只放标准表值，
-            # 放进去会让整条属性的 vid/specId 变成 0 而干扰后台校验。
-            if not c_sp.get("custom"):
+            # ★ 2026-12-05 固化：自定义色（specId=0）会让后台**不生成 SKU 行**，
+            #   提交时报「Product SKU List cannot be empty」，草稿里也没地方填
+            #   重量/价格/货号。实测 202301 / 207310 / 102105 三次踩坑。
+            #   必须在 plan 阶段就本地拦住，不许静默放行。
+            if c_sp.get("custom"):
+                avail = _match_prop_def(tpl_props, "颜色", sale_only=True) or {}
+                sample = [v.get("value") for v in (avail.get("values") or [])[:12]]
+                errors.append(
+                    "SKC %s 的颜色 %r 不是类目标准色值（specId=0）——"
+                    "后台不会生成 SKU 行，提交会报「Product SKU List cannot be empty」。"
+                    "请改用标准色值（如 %s），且同一 SPU 下每个 SKC 用不同标准色。"
+                    % (skc_ext or idx, color_name, " / ".join(str(x) for x in sample) or "见类目色表")
+                )
+            else:
                 spec_prop_seen[(c_sp["parentSpecId"], c_sp["specId"])] = c_sp
 
         skc_imgs = [_resolve_img(x) for x in (skc_in.get("images") or spec.get("images") or []) if str(x).strip()]

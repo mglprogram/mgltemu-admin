@@ -1,10 +1,15 @@
 # -*- coding: utf-8 -*-
-"""多复色固化：一个草稿挂 N 组复色，颜色自动递增、货号重复本地拦截。
+"""多复色 SKC 固化测试。
 
-2026-11-27 实测（草稿 50589964144）：
-  · 同色两个 SKC → 第二个被吞（TEMU 一色一 SKC）
-  · 「混合色 / 混合色1 / 混合色2 / 混合色3」+ 唯一货号 → 4 条全部存住
-  · extCode 撞了 → 撞的那条被**静默丢弃**（save 仍返回 success），必须本地拦
+★ 2026-12-05 行为变更（重要）：
+  早期做法：多个复色用「混合色 / 混合色1 / 混合色2」自定义色（specId=0）。
+  实测坑：自定义色 specId=0 会让后台**不生成 SKU 行**，提交报
+  「Product SKU List cannot be empty」，且草稿里没地方填重量/价格/货号。
+  202301 / 207310 / 102105 三次踩坑后固化：
+    · 颜色必须是类目**标准色值**，不同 SKC 用不同标准色
+    · 自定义色、重复色 → plan 阶段本地报错，不许静默放行
+
+另外保留：extCode 唯一性校验、每个 SKC 各自图片。
 """
 from __future__ import annotations
 
@@ -62,64 +67,53 @@ class TestMultiColorSkc(unittest.TestCase):
         }
         return pb.build_draft_save_payload(spec, self.schema, pic_resolver=lambda u: u)
 
-    def test_duplicate_color_auto_renamed(self):
-        payload, errs, _ = self._build([_skc("A", "混合色"), _skc("B", "混合色"),
-                                        _skc("C", "混合色")])
-        self.assertEqual(errs, [])
-        colors = [k["mainProductSkuSpecReqs"][0]["specName"] for k in payload["productSkcReqs"]]
-        self.assertEqual(colors, ["混合色", "混合色1", "混合色2"])
+    # ---------- 标准色：放行 ----------
 
-    def test_auto_numbering_is_contiguous_from_two(self):
-        payload, errs, _ = self._build([_skc("A", "混合色"), _skc("B", "混合色"),
-                                        _skc("C", "混合色"), _skc("D", "混合色")])
-        self.assertEqual(errs, [])
-        colors = [k["mainProductSkuSpecReqs"][0]["specName"] for k in payload["productSkcReqs"]]
-        self.assertEqual(colors, ["混合色", "混合色1", "混合色2", "混合色3"])
+    def test_standard_colors_pass(self):
+        """不同 SKC 用不同标准色 → 通过"""
+        payload, errs, _ = self._build([_skc("A", "黑色"), _skc("B", "灰色")])
+        self.assertEqual(errs, [], errs)
+        self.assertEqual(len(payload["productSkcReqs"]), 2)
 
-    def test_explicit_colors_kept(self):
-        payload, errs, _ = self._build([_skc("A", "混合色"), _skc("B", "混合色1"),
-                                        _skc("C", "混合色2")])
-        self.assertEqual(errs, [])
-        colors = [k["mainProductSkuSpecReqs"][0]["specName"] for k in payload["productSkcReqs"]]
-        self.assertEqual(colors, ["混合色", "混合色1", "混合色2"])
-        self.assertEqual(len(payload["productSkcReqs"]), 3)
+    def test_each_skc_keeps_own_images(self):
+        a = _skc("A", "黑色")
+        b = _skc("B", "灰色")
+        b["images"] = ["https://x/b-only.jpg"]
+        payload, errs, _ = self._build([a, b])
+        self.assertEqual(errs, [], errs)
+        self.assertEqual(payload["productSkcReqs"][1]["previewImgUrls"], ["https://x/b-only.jpg"])
 
-    def test_missing_color_filled_in(self):
-        payload, errs, _ = self._build([_skc("A", "混合色"), _skc("B"), _skc("C")])
-        self.assertEqual(errs, [])
-        colors = [k["mainProductSkuSpecReqs"][0]["specName"] for k in payload["productSkcReqs"]]
-        self.assertEqual(len(colors), 3)
-        self.assertEqual(colors[0], "混合色")
-        self.assertEqual(len(set(colors)), 3, "自动补的颜色必须互不相同")
+    # ---------- 自定义色 / 重复色：本地拦截 ----------
+
+    def test_custom_color_is_error(self):
+        """自定义色（类目色表里没有）→ 必须报错，不能静默放行"""
+        _, errs, _ = self._build([_skc("A", "混合色1"), _skc("B", "混合色2")])
+        self.assertTrue(any("不是类目标准色值" in e and "Product SKU List" in e for e in errs), errs)
+
+    def test_duplicate_color_is_error(self):
+        """同色两个 SKC → 第二个会被静默吞掉，必须报错"""
+        _, errs, _ = self._build([_skc("A", "黑色"), _skc("B", "黑色")])
+        self.assertTrue(any("同一个颜色" in e for e in errs), errs)
+
+    def test_missing_color_inherits_and_duplicates_error(self):
+        """未写 color 的 SKC 继承基础色，若与前面相同 → 报错"""
+        _, errs, _ = self._build([_skc("A", "黑色"), _skc("B"), _skc("C")])
+        self.assertTrue(any("同一个颜色" in e for e in errs), errs)
+
+    # ---------- extCode 唯一性 ----------
 
     def test_duplicate_skc_extcode_is_error(self):
-        a = _skc("A", "混合色")
-        b = _skc("A", "混合色1")   # 同一个 ext_code
-        payload, errs, _ = self._build([a, b])
+        a = _skc("A", "黑色")
+        b = _skc("A", "灰色")
+        _, errs, _ = self._build([a, b])
         self.assertTrue(any("SKC extCode 重复" in e for e in errs), errs)
 
     def test_duplicate_sku_extcode_is_error(self):
-        a = _skc("A", "混合色")
-        b = _skc("B", "混合色1")
+        a = _skc("A", "黑色")
+        b = _skc("B", "灰色")
         b["sizes"] = {"S": {"ext_code": "BHY-T-A-S", "price_usd": 49.99, "weight_g": 600}}
-        payload, errs, _ = self._build([a, b])
+        _, errs, _ = self._build([a, b])
         self.assertTrue(any("SKU extCode 重复" in e for e in errs), errs)
-
-    def test_each_skc_keeps_own_images(self):
-        a = _skc("A", "混合色")
-        b = _skc("B", "混合色1")
-        b["images"] = ["https://x/b-only.jpg"]
-        payload, errs, _ = self._build([a, b])
-        self.assertEqual(errs, [])
-        self.assertEqual(payload["productSkcReqs"][1]["previewImgUrls"], ["https://x/b-only.jpg"])
-
-    def test_custom_color_not_in_spec_property_reqs(self):
-        payload, errs, _ = self._build([_skc("A", "混合色"), _skc("B", "混合色1")])
-        self.assertEqual(errs, [])
-        color_props = [p for p in payload["productSpecPropertyReqs"]
-                       if p.get("parentSpecName") == "颜色"]
-        self.assertEqual(len(color_props), 1)
-        self.assertEqual(color_props[0]["propValue"], "混合色")
 
 
 if __name__ == "__main__":
