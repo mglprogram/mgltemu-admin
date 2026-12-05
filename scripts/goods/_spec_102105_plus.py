@@ -24,6 +24,19 @@ SIZE_TPL = 17595957920077
 #: TEMU 尺码 → SKU 货号后缀（用户：0XL/1XL/2XL → L/XL/XXL）
 SIZE_TO_SKU = {"0XL": "L", "1XL": "XL", "2XL": "XXL"}
 WEIGHTS = {"0XL": 420, "1XL": 450, "2XL": 480}
+#: ⚠ 一个颜色只能一个 SKC：多复色必须用**不同的标准色值**，
+#:   否则自定义色 specId=0 → 后台不生成 SKU 行 → 报「Product SKU List cannot be empty」
+#:   （2026-12-05 实测）。按各色卡主色取标准值。
+COLOR_OF = {
+    "3BGR":  "军绿色",   # 军绿+红+黑
+    "3BHL":  "藏青色",   # 黑灰藏青
+    "3SetC": "浅绿色",   # 浅蓝绿棕
+    "6SetA": "黑色",     # 黑灰藏青
+    "6SetB": "军绿色",   # 军绿红黑
+    "6SetC": "深灰色",   # 黑灰藏青
+    "6SetD": "浅棕色",   # 蓝绿棕
+    "6SetE": "灰色",     # 军绿红黑
+}
 COLOR = "混合色"
 
 SIZE_VALUES = {
@@ -81,7 +94,7 @@ def main() -> int:
         for code in codes:
             skcs.append({
                 "ext_code": "BHY-102105-%s" % code,
-                "color": COLOR,
+                "color": COLOR_OF.get(code, COLOR),
                 "images": imgs_for(code),
                 "sizes": {
                     sz: {
