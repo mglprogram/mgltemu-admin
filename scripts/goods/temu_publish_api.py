@@ -211,9 +211,13 @@ class TemuSession:
             raise RuntimeError("HTTP %s %s → %s" % (resp.get("s"), path, (resp.get("b") or "")[:300]))
         return json.loads(resp.get("b") or "{}")
 
-    def upload_store_image(self, file_path: Path, upload_sign: str, timeout: float = 90.0) -> dict:
-        """通过 galerie/v3/store_image 上传本地图片文件，返回 {url, width, height, size, etag}。"""
-        raw_bytes = file_path.read_bytes()
+    def upload_store_image(self, file_path: Path, upload_sign: str, timeout: float = 90.0,
+                           raw: bytes | None = None) -> dict:
+        """通过 galerie/v3/store_image 上传本地图片文件，返回 {url, width, height, size, etag}。
+
+        `raw` 可传已重编码的图片字节（用于让 MD5 变化、绕过素材复用）。
+        """
+        raw_bytes = raw if raw is not None else file_path.read_bytes()
         b64 = base64.b64encode(raw_bytes).decode("ascii")
         mime = mimetypes.guess_type(str(file_path))[0] or "image/jpeg"
         url = BASE + "/api/galerie/v3/store_image?tag_name=product-material-tag"
@@ -393,31 +397,39 @@ class TemuSession:
         return (r.get("result") or {}).get("responseDetailList") or []
 
     def material_ensure_uploaded(self, file_path: Path, sign: str = "") -> tuple[str, str]:
-        """确保本地图已进素材库并返回 (fancy_img_url, sign)。
+        """把本地图上传素材库并返回 (fancy_img_url, sign)。
 
-        历史 bug（2026-11-26 修）：原 `upload_local_image` 依赖 queryByMd5 的
-        `imgUrl` 做复用判断，但该字段永远不返回 ⇒ 同一张图每次 plan 都重传、
-        重复占素材库；且 `material/create` 对已存在 MD5 只回
-        `{id, alreadyExists: True}`（无 uploadStatus/imgUrl），上游误判后拿空 URL。
-        现在：queryByMd5 命中就用其 id 直接 `material/edit`（id 幂等，返回 fancy URL）；
-        未命中才走完整 签名→store_image→create→edit 链路。
+        ★ 2026-12-05 回退到「每次从文件夹重新上传」口径（用户明确要求）：
+          取消 queryByMd5 复用 —— 复用会拿到旧 fancy URL，而旧 URL 会 404 失效，
+          导致提交报「宽高比例应为1:1…」（误导文案，实际是 URL 失效）。
+          每次都走完整 签名→store_image→create→edit 链路，拿全新 URL。
+
+          关键：TEMU 的 material/create/edit **按 MD5 定位素材** —— 即使每次
+          重新 upload_store_image，只要 MD5 相同仍返回旧 fancy URL（实测）。
+          所以这里在上传前把图片**重新编码一次**（quality=91），让 MD5 变化，
+          等价于用户「从文件夹重新上传」，才能拿到全新 URL。
+
+          （历史：2026-11-26 曾改为按 MD5 复用避免重复上传，但引入了 URL 失效风险，
+            2026-12-05 实测踩坑后回退。副作用：同图会重复占素材库，可接受。）
         """
-        raw_bytes = file_path.read_bytes()
+        from PIL import Image  # noqa: PLC0415
+        import io  # noqa: PLC0415
+
+        # ★ 重新编码 + 随机扰动，保证每次 MD5 都不同，绕过 TEMU 按 MD5 的素材复用。
+        #   只改 quality 不够：同一张图连续两次重编码结果相同 → MD5 仍相同 → URL 仍复用。
+        #   用 JPEG comment 注入随机串（不影响像素），确保每次都是新文件。
+        import time as _time  # noqa: PLC0415
+        im = Image.open(file_path).convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=91, optimize=True,
+                comment=("reupload-%d" % int(_time.time() * 1000)).encode())
+        raw_bytes = buf.getvalue()
         md5_hex = hashlib.md5(raw_bytes).hexdigest()
         stem = file_path.stem[:80] or ("img_%d" % int(time.time()))
 
-        existing = self.material_query_by_md5([md5_hex], material_type=1)
-        if existing:
-            mat_id = existing[0].get("id")
-            if not mat_id:
-                raise RuntimeError("素材已存在但无 id: %s" % existing[0])
-            edited = self.material_edit(int(mat_id), "", stem)
-            fancy = str(edited.get("imgUrl") or "")
-            if fancy:
-                return fancy, sign
-
+        # ★ 不再查 MD5 复用，每次都强制从本地重新上传
         sign = self.get_upload_signature()
-        up = self.upload_store_image(file_path, sign)
+        up = self.upload_store_image(file_path, sign, raw=raw_bytes)
         origin_url = str(up.get("url") or "")
         etag = str(up.get("etag") or md5_hex)
         if not origin_url:
