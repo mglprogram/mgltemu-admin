@@ -87,6 +87,134 @@ SENTINEL_ROOT = _sentinel_root()
 DSH_CMD = r"D:\DSH-O\resources\runtime\cli\bin\dsh.cmd"
 PROFILE = "headless"
 
+# ---------------------------------------------------------------- 固定会话（2026-12-05 用户令）
+#
+# 用户原话：「我不想它每执行一个定时任务就重新开启一个新会话，而是固定在一个会话跑定时任务」。
+#
+# 机理：`dsh --profile headless --session-id <id> "<任务>"` 能**恢复**一个已持久化的
+#   会话（实测：同一 id 第二次调用，事件的 `turn` 从 1 变 2）。
+#   而 headless 每次新起会输出 `{"type":"session","sessionId":"session-…"}` ——
+#   我们抓这个 id 存盘，下一轮就带着它跑，于是"同一个任务永远在同一个会话里"。
+#
+# 粒度：**每个任务一个固定会话**，不是全部任务共用一个。
+#   共用会让 A 任务的上下文/工具调用污染 B（比如发货和只读盘点混在一起），
+#   而且两个任务撞时间会同时写一个会话。按任务隔离既满足"不每次新建"，
+#   又保留上下文连续性与并发安全。
+#
+# 开关：`DSH_FIXED_SESSION=0` 可一键回到"每次新会话"（kill switch，回滚用）。
+#   会话 id 落盘在哨兵目录旁的 `session_id.json`；删掉它 = 下轮重建一个。
+SESSION_ID_FILE = "session_id.json"
+
+
+def _session_id_file(task: str, sentinel_root: str = "") -> str:
+    # ⚠ 存在哨兵目录的**上一级**：每轮 reset_sentinel() 会 rmtree 整个哨兵目录，
+    #   若把 session_id.json 放里面，每轮都会被清掉 ⇒ 永远 session=new。
+    #   放上一级既跟着 workspace 走，又不受 rmtree 影响。
+    root = sentinel_root or SENTINEL_ROOT
+    safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in task) or "task"
+    return os.path.join(root, "sessions", safe + ".json")
+
+
+#: 一个固定会话最多复用多少轮，超过就换新（防历史无限膨胀）。
+#: DSH 自带 dsh-compaction-basic 会在上下文 80% 时自动压缩，但长期累积仍会变慢，
+#: 200 轮约够一个任务跑半年。0 = 永不换（不推荐）。可用 DSH_SESSION_MAX_TURNS 覆盖。
+def _max_session_turns() -> int:
+    try:
+        return max(0, int(os.environ.get("DSH_SESSION_MAX_TURNS") or "200"))
+    except ValueError:
+        return 200
+
+
+def _read_session_id(task: str, sentinel_root: str = "") -> str:
+    """读固定会话 id；文件不存在/损坏/超轮次返回空（首轮会自动建新会话）。"""
+    if str(os.environ.get("DSH_FIXED_SESSION") or "1").strip().lower() in ("0", "false", "no"):
+        return ""
+    p = _session_id_file(task, sentinel_root)
+    try:
+        with open(p, encoding="utf-8") as fh:
+            d = json.load(fh)
+        sid = str(d.get("session_id") or "").strip()
+        if not sid.startswith("session-"):
+            return ""
+        turns = int(d.get("turns") or 0)
+        cap = _max_session_turns()
+        if cap and turns >= cap:
+            print(f"[dsh_task] 固定会话已跑 {turns} 轮（上限 {cap}）→ 换新会话", flush=True)
+            return ""
+        return sid
+    except Exception:  # noqa: BLE001 - 读不到就当首轮
+        return ""
+
+
+def _write_session_id(task: str, sid: str, sentinel_root: str = "", turns: int = 0) -> None:
+    """持久化会话 id（给下一轮复用）。失败不影响本轮任务。"""
+    if not sid.startswith("session-"):
+        return
+    p = _session_id_file(task, sentinel_root)
+    try:
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            json.dump({"session_id": sid, "turns": int(turns), "saved_at": _now_iso()},
+                      fh, ensure_ascii=False)
+        os.replace(tmp, p)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[dsh_task] 固定会话 id 写盘失败（不影响本轮）：{str(exc)[:100]}", file=sys.stderr, flush=True)
+
+
+def _session_turns(task: str, sentinel_root: str = "") -> int:
+    """当前会话已跑轮数（读不出来当 0）。"""
+    p = _session_id_file(task, sentinel_root)
+    try:
+        with open(p, encoding="utf-8") as fh:
+            return max(0, int(json.load(fh).get("turns") or 0))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _now_iso() -> str:
+    import datetime as _dt
+    return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def _session_id_from_events(raw: str) -> str:
+    """从 dsh --json 输出里抓 `{"type":"session","sessionId":"session-…"}`。"""
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "session":
+            sid = str(ev.get("sessionId") or "").strip()
+            if sid.startswith("session-"):
+                return sid
+    return ""
+
+
+def _turn_from_events(raw: str) -> int:
+    """从 dsh --json 输出里抓最后一个 `turn_start`/`turn_end` 的 turn 值。
+
+    轮次上限靠它判断：同一会话复用 N 轮后换新，避免历史无限膨胀。
+    """
+    turn = 0
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev.get("type") == "status" and ev.get("phase") in ("turn_start", "turn_end"):
+            try:
+                turn = max(turn, int(ev.get("turn") or 0))
+            except (ValueError, TypeError):
+                pass
+    return turn
+
 NO_VERDICT = 70
 NO_ATTEMPT = 71
 UNRESOLVED = 72
@@ -119,7 +247,11 @@ def sentinel_dir(task: str) -> str:
 
 
 def reset_sentinel(task: str) -> str:
-    """清空并重建哨兵目录。参数可以是任务名，也可以是**已经算好的绝对路径**。"""
+    """清空并重建哨兵目录。参数可以是任务名，也可以是**已经算好的绝对路径**。
+
+    ⚠ 固定会话的 id 存在哨兵目录的**上一级**（`sessions/`），所以这里 rmtree
+      不碰它 —— 曾把 id 放本目录里导致每轮都被清、永远 session=new（2026-12-05 实测）。
+    """
     d = task if os.path.isabs(task) else sentinel_dir(task)
     if os.path.isdir(d):
         shutil.rmtree(d, ignore_errors=True)
@@ -362,7 +494,8 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def run_agent(prompt: str, timeout_s: int, env: dict,
-              prompt_file: str = "", cwd: str = "") -> tuple[int, str]:
+              prompt_file: str = "", cwd: str = "",
+              session_id: str = "") -> tuple[int, str]:
     """Run the headless agent. Returns (dsh_rc, combined_tail).
 
     The prompt goes in over STDIN (`-`), never as an argument: it is multi-line
@@ -391,12 +524,15 @@ def run_agent(prompt: str, timeout_s: int, env: dict,
         except OSError:
             redirect = None
 
+    # ★ 2026-12-05 固定会话：带上 --session-id 恢复同一个会话（不带则每次新建）。
+    #   注意它必须放 `--profile` 之后、stdin 占位 `-` 之前 —— dsh 的 app 参数解析顺序。
+    sid_args = ["--session-id", session_id] if session_id else []
     if redirect:
-        cmd = ["cmd", "/c", DSH_CMD, "--profile", PROFILE, "--json", "-",
+        cmd = ["cmd", "/c", DSH_CMD, "--profile", PROFILE, "--json", *sid_args, "-",
                "<", redirect]
         stdin_src = subprocess.DEVNULL
     else:
-        cmd = ["cmd", "/c", DSH_CMD, "--profile", PROFILE, "--json", "-"]
+        cmd = ["cmd", "/c", DSH_CMD, "--profile", PROFILE, "--json", *sid_args, "-"]
 
     try:
         # ★ 同样一律 CREATE_NO_WINDOW（2026-11-27）：
@@ -776,13 +912,41 @@ def main(argv: list[str] | None = None) -> int:
     # the agent's job object (otherwise the publish is killed on session exit).
     env["DSH_AGENT_INNER"] = "1"
 
+    # ★ 2026-12-05 固定会话：读本任务上轮存下的 session id，带着它跑。
+    #   首轮文件不存在 ⇒ session_id="" ⇒ dsh 新建；从 --json 输出里抓新 id 落盘。
+    #   之后每轮都恢复同一个会话（同一任务上下文连续，且不与别的任务串味）。
+    session_id = _read_session_id(args.task, sentinel_root)
     print(f"[dsh_task] task={args.task} inner={inner} timeout={timeout_s}s"
-          f" cwd={cwd or PROJ}", flush=True)
+          f" cwd={cwd or PROJ} session={'fixed:' + session_id if session_id else 'new'}",
+          flush=True)
     started = time.time()
     dsh_rc, raw = run_agent(prompt, timeout_s, env,
                             prompt_file=os.path.join(sentinel, "prompt.txt"),
-                            cwd=cwd)
+                            cwd=cwd, session_id=session_id)
+    # ★ 固定会话失效自愈：会话目录被清 / DSH 换了工作区 ⇒ dsh 报
+    #   `session "..." does not exist; omit --session-id to start a new Session`，
+    #   且**任务根本没执行**。此时删掉旧 id、无 session 重跑一次并落盘新 id。
+    if session_id and "does not exist" in raw and "session-id" in raw:
+        print(f"[dsh_task] 固定会话 {session_id} 已失效 → 重建新会话后重跑", flush=True)
+        try:
+            os.remove(_session_id_file(args.task, sentinel_root))
+        except OSError:
+            pass
+        dsh_rc, raw = run_agent(prompt, timeout_s, env,
+                                prompt_file=os.path.join(sentinel, "prompt.txt"),
+                                cwd=cwd, session_id="")
     elapsed = round(time.time() - started, 1)
+
+    # 首轮（或旧会话失效后重建）把新的 session id 落盘，供下一轮复用；
+    # 复用轮则把 turn 数写回，供轮次上限判断（满了就换新会话）。
+    got_sid = _session_id_from_events(raw)
+    used_turn = _turn_from_events(raw)
+    if got_sid and got_sid != session_id:
+        _write_session_id(args.task, got_sid, sentinel_root, turns=used_turn)
+        print(f"[dsh_task] 固定会话已保存：{got_sid}（turn={used_turn}，下一轮复用）", flush=True)
+    elif session_id and used_turn:
+        _write_session_id(args.task, session_id, sentinel_root, turns=used_turn)
+        print(f"[dsh_task] 固定会话轮次：{used_turn}", flush=True)
 
     # ★ 2026-11-02：dsh 自己的输出必须落盘。
     #   当天 4 个任务 `turn=error` + `tools=[]`（agent 连容器都没进就退出了），
