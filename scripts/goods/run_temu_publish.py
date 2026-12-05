@@ -791,6 +791,35 @@ def stage_verify(store: str, sess: api.TemuSession, apply_results: list[dict]) -
         ))
         if not chk["ok"]:
             all_ok = False
+
+        # ★ 2026-12-05 固化：提交前体检图片 URL 是否 404。
+        #   报错「宽高比例应为1:1」是误导文案，真因是 fancy URL 失效；
+        #   queryByMd5 命中会复用旧 URL，所以必须回读后逐个 HEAD 验证。
+        bad_imgs = []
+        seen = set()
+        all_urls = (([got.get("materialImgUrl")] if got.get("materialImgUrl") else []) +
+                    (got.get("carouselImageUrls") or []))
+        for skc in got.get("productSkcList") or []:
+            if skc.get("colorImageUrl"):
+                all_urls.append(skc["colorImageUrl"])
+            all_urls.extend(skc.get("previewImgUrls") or [])
+        import urllib.request as _ur
+        for u in all_urls:
+            if not u or u in seen:
+                continue
+            seen.add(u)
+            try:
+                code = _ur.urlopen(_ur.Request(u, method="HEAD"), timeout=8).status
+            except Exception as e:
+                code = getattr(e, "code", 0)
+            if code != 200:
+                bad_imgs.append((u.split("/")[-1], code))
+        if bad_imgs:
+            p_out("  !! draft=%s 图片 URL 失效 %d 张: %s" % (
+                did, len(bad_imgs), ", ".join("%s(HTTP %s)" % x for x in bad_imgs[:5])))
+            p_out("     提交会报「宽高比例应为1:1…」（误导文案）；"
+                  "需强制重新上传刷新 URL（改 quality 让 MD5 变）")
+            all_ok = False
     return all_ok
 
 

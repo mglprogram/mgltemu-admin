@@ -13,6 +13,22 @@
 | `属性[面料纹理N成分]校验错误，缺少父属性值` | 填了第 N 层的成分，但没填第 N 层纹理（或反之） | 纹理层数与件数对齐：2 件套只填 1/2 层，**3/4/5 层连成分一起不要提交** |
 | `1000002 Material Image cannot be empty` | `materialImgUrl` 为空 | 填一个非空 URL（用第一张颜色图即可） |
 | `2000016 服饰类目货品轮播图不合法` | 顶层 `carouselImageUrls` **没包含每个 SKC 的首图** | 顶层轮播图 = 各 SKC 的 `colorImageUrl` 依次排列 |
+| `素材图 <url> 校验失败，应符合图片宽高比例为1:1，宽>=800px，高>=800px,<=2M` | ⚠️ **比例文案是误导**！真正原因是该 **fancy URL 404 失效**（2026-12-05 实测） | 把失效图**强制重新上传**生成新 URL，再原地更新草稿。平台本身支持 3:4，不用改成 1:1 |
+
+### 图片失效专项（2026-12-05 固化）
+
+- 报错里的「宽高比例应为 1:1」是**通用提示文案**，不是真的要求方图。
+  用户实测：从文件夹重新上传 1350×1800（3:4）的图就能提交。
+- 真正原因：`img.kwcdn.com/product/fancy/<uuid>.jpg` 这类 URL **404 了**。
+  `material_ensure_uploaded` 按 MD5 命中素材库会**复用旧 URL**，
+  一旦旧 URL 失效就一直带着坏 URL 提交。
+- 修法（强制刷新 URL）：
+  1. 用 `PIL` 重新编码图片（改 `quality`，比如 92→91），让 **MD5 变化**
+  2. 走完整链路 `get_upload_signature → upload_store_image → material_create → material_edit`
+     拿全新 fancy URL
+  3. 用新 URL 原地更新草稿 `draft/save`
+- 提交前体检：`python scripts/goods/check_draft_images.py <draftId>`
+  逐个 HEAD 检查所有图片 URL，404 的直接列出来。
 
 ## 二、多复色的颜色名规则
 
