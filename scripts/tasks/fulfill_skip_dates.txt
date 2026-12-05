@@ -1,17 +1,21 @@
-# 发货定时任务（TEMU-Fulfill-Daily）**跳过的日期**清单
+# TEMU-Fulfill-Daily: dates to SKIP (data file read by run_fulfill_daily.cmd)
 #
-# 格式：一行一个 yyyy-MM-dd；# 开头的行是注释、空行忽略。
-# 命中当天日期 → run_fulfill_daily.cmd 直接 exit 0（按设计跳过，不算失败，
-# 不进 FAILED.log，也不推失败告警）。
+# Format: one yyyy-MM-dd per line; lines starting with # are comments.
+# On a hit, run_fulfill_daily.cmd exits 0 (skip by design, NOT a failure,
+# no FAILED.log entry, no alert).
 #
-# 用法：以后要临时停某一天，往这里加一行就行；恢复就删掉那行。
-# 注意：这只是**跳过 04:00 那班自动发货**，不影响手动跑
-#       `run_temu_fulfill_one.cmd <店>`。
+# Usage: to pause a day, add one line; to resume, delete/comment that line.
+# This only skips the 04:00 scheduled run; manual runs via
+#   run_temu_fulfill_one.cmd <store>
+# are NOT affected.
 #
-# ---- 已过期，2026-12-01 清理（11-28 周六 / 11-29 周日 已过，任务已自动恢复）----
+# !! Keep comments ASCII-ONLY: cmd.exe reads this file as the OEM codepage
+# !! (GBK here). UTF-8 Chinese bytes break the for /f parsing.
+#
+# ---- expired, cleaned 2026-12-01 (2026-11-28 Sat / 2026-11-29 Sun) ----
 # 2026-11-28
 # 2026-11-29
-
-# ---- 2026-12-04 用户令「明天停止发货任务」→ 停 12-05 ----
-# （当天是 12-04，次日 12-05 停一班；恢复时删掉或注释下面这行）
+#
+# ---- 2026-12-04 user asked to stop tomorrow's run -> skip 2026-12-05 ----
+# (on 12-04, next day 12-05 is skipped; delete the line below to resume)
 2026-12-05
