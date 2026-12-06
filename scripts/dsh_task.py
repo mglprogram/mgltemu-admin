@@ -923,11 +923,21 @@ def main(argv: list[str] | None = None) -> int:
     dsh_rc, raw = run_agent(prompt, timeout_s, env,
                             prompt_file=os.path.join(sentinel, "prompt.txt"),
                             cwd=cwd, session_id=session_id)
-    # ★ 固定会话失效自愈：会话目录被清 / DSH 换了工作区 ⇒ dsh 报
-    #   `session "..." does not exist; omit --session-id to start a new Session`，
-    #   且**任务根本没执行**。此时删掉旧 id、无 session 重跑一次并落盘新 id。
-    if session_id and "does not exist" in raw and "session-id" in raw:
-        print(f"[dsh_task] 固定会话 {session_id} 已失效 → 重建新会话后重跑", flush=True)
+    # ★ 固定会话失效自愈。两种都算「这个 id 用不了，换一个」：
+    #   ① `session "..." does not exist` —— 会话目录被清 / DSH 换了工作区；
+    #   ② `is already owned by an active write handle` —— 上一轮进程被强杀
+    #      （超时 / Ctrl+C / Windows 杀树）后 DSH 内部的写句柄登记没注销，
+    #      **文件本身没有锁**（实测可正常读写），但该 id 永远起不来。
+    #      2026-12-06 实测：AutomationPanel-Refresh 连续 4 轮 rc=71，每轮 5~13 秒就退，
+    #      agent.log 全是这一句。只认 does not exist 会让它永远卡死。
+    #   ⇒ 两种情况都删掉旧 id、无 session 重跑一次，任务不丢。
+    _sid_broken = session_id and (
+        ("does not exist" in raw and "session-id" in raw)
+        or ("already owned by an active write handle" in raw)
+    )
+    if _sid_broken:
+        reason = ("被占用" if "active write handle" in raw else "不存在")
+        print(f"[dsh_task] 固定会话 {session_id} {reason} → 重建新会话后重跑", flush=True)
         try:
             os.remove(_session_id_file(args.task, sentinel_root))
         except OSError:

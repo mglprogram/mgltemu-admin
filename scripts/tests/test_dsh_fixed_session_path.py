@@ -66,3 +66,20 @@ def test_turn_is_extracted_from_events():
         '{"type":"session","sessionId":"session-x"}',
     ])
     assert D._turn_from_events(raw) == 1
+
+
+def test_broken_session_markers_are_recognised():
+    """两种「这个 id 用不了」的报错都必须能被识别并触发重建。
+
+    2026-12-06 实测：AutomationPanel-Refresh 连 4 轮 rc=71，agent.log 是
+    `is already owned by an active write handle`（上一轮进程被强杀留下的写句柄登记）。
+    旧代码只认 `does not exist`，于是永远卡死在同一个坏 id 上。
+    """
+    src = open(os.path.join(_SCRIPTS, "dsh_task.py"), encoding="utf-8").read()
+    # 两个标记都要出现在自愈判断里
+    assert "does not exist" in src
+    assert "already owned by an active write handle" in src
+    # 且必须落在同一个 _sid_broken 判断中（同一个分支处理，不是两套）
+    seg = src.split("_sid_broken")[1][:600]
+    assert "does not exist" in seg
+    assert "active write handle" in seg
