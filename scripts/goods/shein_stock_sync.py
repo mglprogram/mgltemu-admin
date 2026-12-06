@@ -79,9 +79,22 @@ def refresh(skip_pw: bool = False, refresh_track: bool = False,
         rc = subprocess.call(cmd)
     print("[refresh] %s 退出码 %s，%.0fs" % (label, rc, time.time() - t0), flush=True)
     out["面板"] = rc
-    # 兼容调用方读 out["帕沃尔"]：面板命令里已经抓过帕沃尔了，用同一个 rc 表达成败
+    # rc≠0 不一定=抓取失败：run_stock_track_panel 的 rc=2 只表示「发布门禁没过」
+    # （例：可用内存 <1.2GB 跳过 pnpm build），**帕沃尔/领星其实已经抓成功并落盘**。
+    # 所以帕沃尔成败要看 pw-stock.json 在本次调用期间是否被刷新，而不是看面板 rc。
+    # （2026-12-06 19:05 实测：rc=2 但 pw-stock 19:08 已更新，却被误判失败 → 整轮库存跳过）
     if not skip_pw:
-        out["帕沃尔"] = 0 if rc == 0 else rc
+        ok = True
+        try:
+            pw = ROOT / "temu-admin" / "public" / "data" / "pw-stock.json"
+            mt = pw.stat().st_mtime
+            ok = mt >= t0 - 2  # 文件在本次调用开始后（含 2 秒时钟余量）被写过
+        except Exception:  # noqa: BLE001
+            ok = False
+        out["帕沃尔"] = 0 if ok else (rc if rc else 2)
+        if rc == 2 and ok:
+            print("[refresh] 面板发布被门禁跳过（内存/锁），但库存数据已刷新 → 继续库存调整",
+                  flush=True)
     return out
 
 
