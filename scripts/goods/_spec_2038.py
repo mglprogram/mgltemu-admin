@@ -26,6 +26,15 @@ CAT_ID = 29434
 #:   · content.localSizeSource 必须是 1（=系统录入）；
 #:     改成 2 是「手动录入」，会报「必须填写基码表信息」
 SIZE_TPL = 17595959154276      # 私有模板 2038
+
+#: 三个复色 → 标准色值
+#: ⚠ 一个颜色只能一个 SKC：多复色必须各用**不同标准色**，
+#:   自定义色 specId=0 会导致后台不生成 SKU 行（报 Product SKU List cannot be empty）。
+SKCS = {
+    "8SetA": "混合色",
+    "8SetB": "酒红色",      # 8SetB 色卡是枣红改粉系
+    "8SetC": "深灰色",      # 8SetC 无专属色卡，取中性深灰
+}
 COLOR = "混合色"
 PRICE = 40.99
 WEIGHTS = {"S": 700, "M": 740, "L": 780, "XL": 820, "XXL": 860}
@@ -68,10 +77,31 @@ TITLE = ("8 Pcs Maternity Leggings Over the Belly Pregnancy Yoga Pants "
          "Stretchy Workout Activewear with Pockets")
 
 
+def imgs_for(code: str) -> list[str]:
+    """code 为空 → 8SetA 的 img/；否则 img/<code>/img/"""
+    d = (OUT / "img") if not code else (OUT / code / "img")
+    ps = sorted(d.glob("*.jpg"))
+    if not ps:
+        raise SystemExit("没有图片: %s" % d)
+    return [str(p).replace("\\", "/") for p in ps]
+
+
 def main() -> int:
-    imgs = sorted((OUT / "img").glob("*.jpg"))
-    if not imgs:
-        raise SystemExit("没有图片（先跑 _prep_2038.py）")
+    skcs = []
+    for code, color in SKCS.items():
+        skcs.append({
+            "ext_code": "BHY-2038-%s" % code,
+            "color": color,
+            "images": imgs_for("" if code == "8SetA" else code),
+            "sizes": {
+                sz: {
+                    "ext_code": "BHY-2038-%s-%s" % (code, sz),
+                    "price_usd": PRICE,
+                    "weight_g": w,
+                    "stock": 0,
+                } for sz, w in WEIGHTS.items()
+            },
+        })
     sp = {
         "cat_id": CAT_ID,
         "sites": ["美国站"],
@@ -85,23 +115,15 @@ def main() -> int:
         "size_profile": "pants",
         "size_template_id": SIZE_TPL,
         "size_values": SIZE_VALUES,
-        "ext_code": "BHY-2038-8SetA",
-        "color": COLOR,
-        "images": [str(p).replace("\\", "/") for p in imgs],
+        "skcs": skcs,
         "default_volume_cm": [30, 25, 5],
-        "sizes": {
-            sz: {
-                "ext_code": "BHY-2038-8SetA-%s" % sz,
-                "price_usd": PRICE,
-                "weight_g": w,
-                "stock": 0,
-            } for sz, w in WEIGHTS.items()
-        },
     }
     p = OUT / "spec_2038-8SetA.json"
     p.write_text(json.dumps(sp, ensure_ascii=False, indent=2), encoding="utf-8")
     print("写出:", p)
-    print("  图 %d 张 | 尺码表 %s | $%.2f" % (len(imgs), SIZE_TPL, PRICE))
+    print("  尺码表 %s | $%.2f" % (SIZE_TPL, PRICE))
+    for s in skcs:
+        print("  %-22s %-6s 图 %d 张" % (s["ext_code"], s["color"], len(s["images"])))
     return 0
 
 
