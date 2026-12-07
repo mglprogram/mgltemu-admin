@@ -2359,10 +2359,13 @@ def step_report(ctx: dict, log=print) -> dict:
         m = re.search(r"→\s*(\S+\.xlsx)\s*$", ln)
         if m:
             real = m.group(1)
-    # ★ 2026-11-25 用户令：失败订单自动传到金山云盘「失败订单」文件夹
-    #   （之前只留本地，得手动传；`TEMU_UPLOAD_REPORT_KDOCS=0` 可关）
+    # ★★ 2026-12-07 用户令：「只要汇总表，不需要单个店铺的 excel 列出」
+    #   ⇒ **单店表不再单独传云盘**，只留本地 + 汇总表由 `push_fulfill_report` 统一上传。
+    #   以前（2026-11-25 起）每店各传一份，云盘「失败订单」文件夹里一天就堆 4~7 份
+    #   单店表，用户要自己筛；现在只剩 `<日期>-发货汇总.xlsx` 一份。
+    #   需要恢复逐店上传：TEMU_UPLOAD_REPORT_KDOCS=1
     up = {}
-    if os.environ.get("TEMU_UPLOAD_REPORT_KDOCS", "1") not in ("0", "false", "False"):
+    if os.environ.get("TEMU_UPLOAD_REPORT_KDOCS", "0") not in ("0", "false", "False"):
         try:
             import kd_upload_report as _UP  # noqa: PLC0415
             up = _UP.upload_all([real], log=log)
