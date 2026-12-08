@@ -807,8 +807,9 @@ def group_sheets(rows: list, split: dict, store: str, timeout_rows: list | None 
     # ★★ 2026-12-04 用户令：多加一张「即将超时」sheet（只 SHEIN 店有）。
     #   背景：SHEIN 平台对未及时处理的订单会**自动取消**，而 order-list 不返回
     #   截止时间，必须逐批调 order-detail 取 `timeOutList`（详见 shein_timeout_watch）。
-    #   口径：只列 **紧急 / 已超时 / 提醒** 三档（<=24h），「正常」的几千单不进表
-    #   —— 那是噪音，人工要看的是"今天不处理就要没了"的那几单。
+    #   口径（2026-12-08 对齐平台「即将发货超时取消」筛选）：只列
+    #   **已超时 / 紧急(<=24h) / 提醒(24~72h)** 三档，>72h 的「正常」不进表。
+    #   实测四店截止 26~50h，旧 24h 阈值一张都筛不出 ⇒ 已改 WARN_H=72。
     #   拿不到数据就**不出这张 sheet**（绝不因为报表少一行把 report 拖挂）。
     ts_rows = timeout_rows or []
     if ts_rows:
