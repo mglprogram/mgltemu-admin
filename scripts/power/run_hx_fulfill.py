@@ -76,11 +76,19 @@ BROWSER_STEPS = ("gw_assign", "gw_approve", "gw_verify",
                  "open", "pending_tab", "page_size", "search", "select_all",
                  "allocate", "fetch_track", "verify", "summary")
 
+#: ★★ 2026-12-08 修（用户令「修复领星下单没跑」）：默认等锁时间 900s→10800s（3h）。
+#:   真机 12-08：6 店共用同一扇 OMS 窗口串行，BAN 持锁 2250s、BHY 2127s、BS 1082s，
+#:   排在后面的 BEL(902.7s)/KLS(905.3s) 刚好卡在 900s 上限就放弃 → 整店没发货。
+#:   等锁上限必须 >= 全店排队总时长（与 STORE_TIMEOUT=3h 对齐），否则后到的店必挂。
+#:   等不到仍只是本店 skip（WindowBusy），不会误操作，所以长等待是安全的。
+HX_LOCK_WAIT_DEFAULT = 10800.0
+
 
 def _hx_lock(store: str, log=print):
     """领星 OMS 单窗口锁（跨店 / 跨进程串行，键 `HX-OMS`）。
 
-    `HX_LOCK_WAIT`（默认 900s）内等锁；等不到抛 `WindowBusy`。
+    `HX_LOCK_WAIT`（默认 10800s = 3h，见 HX_LOCK_WAIT_DEFAULT）内等锁；等不到抛 `WindowBusy`。
+    2026-12-08 前默认 900s，导致多店排队时后到的店必挂（见 HX_LOCK_WAIT_DEFAULT 注释）。
     没拿到窗口锁模块时**不拦人**（退化成原来的行为），只在日志里说明。
     """
     try:
@@ -94,7 +102,8 @@ def _hx_lock(store: str, log=print):
         return contextlib.nullcontext()
     return window_lock(os.environ.get("HX_LOCK_KEY", "HX-OMS"),
                        "hx-fulfill-%s" % (store or "all"),
-                       wait_seconds=float(os.environ.get("HX_LOCK_WAIT", "900")),
+                       wait_seconds=float(os.environ.get("HX_LOCK_WAIT",
+                                                         str(HX_LOCK_WAIT_DEFAULT))),
                        log=lambda m: log("   [锁] %s" % m))
 
 

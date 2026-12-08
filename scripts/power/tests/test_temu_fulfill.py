@@ -635,6 +635,38 @@ def test_hx_runner_takes_window_lock():
     assert H._hx_lock and H.BROWSER_STEPS
 
 
+def test_hx_lock_wait_covers_all_stores_queue():
+    """等锁上限必须 >= 全店排队总时长，否则后到的店必挂（2026-12-08 真机）。
+
+    当天 BAN 2250s / BHY 2127s / BS 1082s 持锁，BEL/KLS 卡在 900s 上限放弃。
+    """
+    import run_hx_fulfill as H  # noqa: PLC0415
+    assert H.HX_LOCK_WAIT_DEFAULT >= 10800, (
+        "HX_LOCK_WAIT_DEFAULT=%s 太短，多店排队时后到的店会跳过"
+        % H.HX_LOCK_WAIT_DEFAULT)
+
+
+def test_all_hx_oms_stores_in_exclusive_group():
+    """所有走 hx_oms_ship 的店都要进 hx-oms 串行组（2026-12-08 修）。
+
+    `hx_oms_ship.STORE_ID` 写死 TK-Savonire-YJF，任何走 hx_ship 的店共用这扇窗。
+    以前只列了 SHEIN 三店，BHY/BEL/KLS 并行抢锁 ⇒ 整店没发货。
+    """
+    import sys  # noqa: PLC0415
+    import os  # noqa: PLC0415
+    tasks_dir = os.path.dirname(os.path.dirname(os.path.abspath(
+        __import__("run_temu_fulfill").__file__)))
+    sys.path.insert(0, tasks_dir)
+    import importlib  # noqa: PLC0415
+    spec = importlib.util.spec_from_file_location(
+        "_rfd", os.path.join(tasks_dir, "tasks", "run_fulfill_daily_inner.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    group = set(mod.EXCLUSIVE_GROUPS.get("hx-oms") or ())
+    hx_stores = {"BANGL", "BSGL", "BD", "BHY", "BEL", "KinglamanSport"}
+    assert hx_stores <= group, "hx-oms 组漏店：%s" % (hx_stores - group)
+
+
 def test_panel_publish_is_synchronous():
     """必须 `--wait`：异步子进程会被 DSH 的 KILL_ON_JOB_CLOSE 带走（notify_panel 记过这个坑）。"""
     import inspect  # noqa: PLC0415

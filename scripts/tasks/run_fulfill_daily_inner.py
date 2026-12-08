@@ -101,7 +101,12 @@ EXCLUSIVE_GROUPS = {
     #:   （`hx_oms_ship.STORE_ID` 写死 TK-Savonire-YJF 27663658415319）。
     #:   并行跑＝互相抢页：一店粘贴的单号被另一店覆盖，两店 verify 都读到 0 单
     #:   （现象：hx_ship rc=1/42、found=0、全部「未查到」）。⇒ 必须串行。
-    "hx-oms": ("BANGL", "BSGL", "BD"),
+    #: ★★ 2026-12-08 修（用户令「修复领星下单没跑」）：组内补进 BHY / BEL / KinglamanSport。
+    #:   这三店也走 `hx_oms_ship.STORE_ID=27663658415319`（同一扇 TK-Savonire-YJF 窗口），
+    #:   之前不在组里 ⇒ 与 SHEIN 三店并行抢 `HX-OMS` 锁，BEL/KLS 等 900s 没拿到就跳过、
+    #:   整店没发货（真机 12-08：BAN 2250s / BHY 2127s / BS 1082s 持锁，BEL 902s / KLS 905s 放弃）。
+    #:   现在全部 6 店在调度层就串行，配合 run_hx_fulfill.HX_LOCK_WAIT_DEFAULT=10800s 双保险。
+    "hx-oms": ("BANGL", "BSGL", "BD", "BHY", "BEL", "KinglamanSport"),
     #: ★ 2026-11-12 补 BD：BD 与 BAN 共用**同一个帕沃尔浏览器实例**（`pw_hwc_flow.PORT=9333`），
     #:   并行会互相抢页（粘贴的单号被覆盖、下单代发落到别人批次上）。
     #:   ⇒ 放在同一组里串行；组内顺序按 STORES 顺序（BANGL → BSGL → BD）。
