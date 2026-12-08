@@ -7,6 +7,16 @@
 必须逐批调 `order-detail` 拿 `timeOutList`；而且**只在发货链的 report 里多出
 一个「即将超时」sheet**，不另外加定时任务。
 
+★★ 2026-12-08 用户贴图定稿（最关键的一条，别漏）
+------------------------------------------------
+「即将发货超时违规下，**非待揽收状态**的全是超时没有买面单的订单，
+才要统计到即将超时的 sheet」。
+⇒ 判据是**订单状态**：排除 `orderStatus=7`（待揽收），其余待处理/待发货
+  里即将超时的进表。
+⚠ 别用 `packageWaybillList` 过滤：实测 API 里 status=1/2 的单几乎都有面单，
+  用面单判据会把全部单误杀（12-08 踩过：45 单全被排除）。"没买面单"是
+  用户对这类单**成因**的描述，不是让我按面单字段筛。
+
 平台规则（[官方 FAQ](https://open.sheincorp.com/documents/faq-detail/250)）
 -----------------------------------------------------------------------
 商家没在时限内处理订单，平台**自动取消**。判据是 `order-detail` 的 `timeOutList`：
@@ -195,7 +205,9 @@ def fetch_timeouts(store_key: str, subject: str, hours: int = 48, log=print) -> 
     end = now.strftime("%Y-%m-%d %H:%M:%S")
 
     pos = []
-    for status in (1, 2):                       # 1=待处理 2=待发货，只有这两种会超时
+    # 1=待处理 2=待发货 7=待揽收。多拉 7 是为了在详情段按用户口径排除待揽收单
+    # （「即将发货超时违规下，非待揽收状态才统计」）——不拉进来就无从排除。
+    for status in (1, 2, 7):
         page = 1
         while page <= 40:                       # 每页最多 30，40 页 ≈ 1200 单，够用
             try:
@@ -225,6 +237,7 @@ def fetch_timeouts(store_key: str, subject: str, hours: int = 48, log=print) -> 
         return []
 
     rows = []
+    n_labeled = 0                       # 已买面单（在待揽收/发货流程里）→ 不当超时待办
     for i in range(0, len(pos), DETAIL_BATCH):
         chunk = pos[i:i + DETAIL_BATCH]
         try:
@@ -241,6 +254,17 @@ def fetch_timeouts(store_key: str, subject: str, hours: int = 48, log=print) -> 
                 continue
             no = str(o.get("orderNo") or "").strip()
             if not no:
+                continue
+            # ★★ 2026-12-08 用户口径（贴图定稿）：「即将发货超时违规下，非待揽收状态的
+            #   全是超时没有买面单的订单，才要统计到即将超时的 sheet」。
+            #   ⇒ 判据是**订单状态**：排除 status=7（待揽收）；其余待处理/待发货里
+            #     即将超时的进表。
+            #   ⚠ 不要用 `packageWaybillList` 过滤：实测 API 里 status=1/2 的单几乎都有面单，
+            #     用面单判据会把全部单排除（12-08 踩过：45 单全被误杀）。"没买面单"是
+            #     用户对这类单成因的描述，不是让我按面单字段筛。
+            st = int(o.get("orderStatus") or 0)
+            if st == 7:               # 待揽收 → 排除
+                n_labeled += 1
                 continue
             dl, src, tt = pick_deadline(o)
             skus = []
@@ -259,6 +283,8 @@ def fetch_timeouts(store_key: str, subject: str, hours: int = 48, log=print) -> 
                 "来源": src,
                 "timeOutType": tt,
             })
-    log("   [超时] %s：%d 单待处理/待发货，取到截止时间 %d 单"
-        % (store_key, len(pos), len([x for x in rows if x["截止时间"]])))
+    log("   [超时] %s：%d 单待处理/待发货/待揽收，排除待揽收 %d 单，"
+        "剩 %d 单非待揽收（取到截止时间 %d 单）"
+        % (store_key, len(pos), n_labeled, len(rows),
+           len([x for x in rows if x["截止时间"]])))
     return rows

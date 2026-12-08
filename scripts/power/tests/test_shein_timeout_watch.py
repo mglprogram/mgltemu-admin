@@ -205,3 +205,51 @@ def test_subject_mapping():
     assert seen["BS"] == "TELALEO"
     assert seen["BANGL"] == "BAN"
     assert seen["BD"] == "BD"
+
+
+# ---------------------------------------------------------------- 待揽收过滤（2026-12-08）
+
+def test_excludes_pending_pickup_orders():
+    """`orderStatus=7`（待揽收）的订单**不进**即将超时表。
+
+    用户 2026-12-08 贴图定稿：「即将发货超时违规下，非待揽收状态的全是超时
+    没有买面单的订单，才要统计」。判据是**订单状态**，不是面单字段。
+    ⚠ 12-08 踩过坑：误用 `packageWaybillList` 过滤，把 45 单全排除了。
+    """
+    import shein_timeout_watch as _W
+
+    def fake_post(base, path, kid, sec, payload):
+        if path.endswith("order-list"):
+            return {"code": "0", "info": {"orderList": [
+                {"orderNo": "PENDING", "orderStatus": 2},
+                {"orderNo": "PICKUP", "orderStatus": 7},
+            ]}}
+        # order-detail：一单待发货(status=2)、一单待揽收(status=7)，都有面单
+        return {"code": "0", "info": [
+            {"orderNo": "PENDING", "orderStatus": 2,
+             "packageWaybillList": [{"waybillNo": "9234"}],
+             "needDeliveryTime": "2026-12-09T15:59:59.000+0800",
+             "orderGoodsInfoList": []},
+            {"orderNo": "PICKUP", "orderStatus": 7,
+             "packageWaybillList": [{"waybillNo": "9235"}],
+             "needDeliveryTime": "2026-12-09T15:59:59.000+0800",
+             "orderGoodsInfoList": []},
+        ]}
+
+    sc = _W._client()
+    orig_post, orig_client, orig_cfg = sc.signed_post, _W._client, _W._cfg
+    sc.signed_post = fake_post
+    _W._client = lambda: sc
+    _W._cfg = lambda: {"stores": {"BAN": {
+        "openKeyId": "fake", "secretKey": "fake",
+    }}}
+    try:
+        rows = _W.fetch_timeouts("BAN", "BAN")
+    finally:
+        sc.signed_post = orig_post
+        _W._client = orig_client
+        _W._cfg = orig_cfg
+
+    nos = [r["参考单号"] for r in rows]
+    assert "PENDING" in nos, "非待揽收的超时单必须进表"
+    assert "PICKUP" not in nos, "待揽收(status=7)的订单必须排除"
