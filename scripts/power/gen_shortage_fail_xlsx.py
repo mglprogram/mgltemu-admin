@@ -551,7 +551,7 @@ def build(store: str, split: dict, hwc: list, idx: dict,
 #:   `<店> 恒信仓` / `<店> 帕沃尔仓` / `<店> 缺货` / `失败订单`）
 #: ★ 2026-11-12 加 D 组：`<店> 预售`（只有 BHY / BEL 会有行，见 bel_split_by_stock.is_presale）
 SHEET_SUFFIX = {"恒信仓": "HX", "帕沃尔仓": "PW", "缺货": "MISS", "预售": "PRESALE",
-                "15天预售": "PRESALE15"}
+                "15天预售": "PRESALE15", "不发货SKU": "HOLD_SKU"}
 
 #: 只有这两家店的表才出「预售」sheet + 帕沃尔仓的「仓库」列（用户 2026-11-12 口径）
 STORE_PRESALE = ("BHY", "BEL")
@@ -710,7 +710,7 @@ def group_sheets(rows: list, split: dict, store: str, timeout_rows: list | None 
     #   为什么还要兜：report 也可能读到昨天的 session split.json；宁可在表上少一行，
     #   也不能让同一单在两个仓 sheet 里各出现一次（人工会照表重复买面单/重复下单）。
     _kept_ord = {}
-    for _sd in ("PRESALE15", "PRESALE", "MISS", "HX", "PW"):
+    for _sd in ("HOLD_SKU", "PRESALE15", "PRESALE", "MISS", "HX", "PW"):
         _keep = []
         for _r in (g.get(_sd) or []):
             _o = str(_r.get("ord") or "").strip()
@@ -721,7 +721,7 @@ def group_sheets(rows: list, split: dict, store: str, timeout_rows: list | None 
             _keep.append(_r)
         g[_sd] = _keep
     why_by_side = {s: {str(r.get("ord") or ""): str(r.get("why") or "") for r in (g.get(s) or [])}
-                   for s in ("HX", "PW", "MISS", "PRESALE", "PRESALE15")}
+                   for s in ("HOLD_SKU", "HX", "PW", "MISS", "PRESALE", "PRESALE15")}
     # 规格的补充来源：split 行里没有 `spec`（那是导出表的列），
     # 从缺货/失败行里按平台单号回查，能补上就不留空。
     spec_of = {}
@@ -764,6 +764,9 @@ def group_sheets(rows: list, split: dict, store: str, timeout_rows: list | None 
                 #   —— 帕沃尔两个发货仓（加州3仓 / kansas仓）肉眼必须能分辨，按 split 行里的
                 #   `wh` 落列（那是 `_take_pw` 按实际有货的仓写的，不是猜的）。
                 "仓库": (r.get("wh") or "") if sd == "PW" else "",
+                # ★ 2026-12-09 用户令：「单独列一个 sheet 并标记对应店铺」——不发货 SKU 行
+                #   带店铺列（即使不分店拦，人工也要一眼看出这单属于哪家店）。
+                "店铺": str(store or "").upper() if sd == "HOLD_SKU" else "",
             })
             # ★ 2026-11-19 用户令：「备注加上哪些货号-尺码开了 15 天预售」。
             #   预售 / 15天预售 两张表都带「备注」，把该店的**已开名单**写进每一行
@@ -797,6 +800,9 @@ def group_sheets(rows: list, split: dict, store: str, timeout_rows: list | None 
             merged[k] = row
             ordered.append(row)
         rows_out = ordered
+        # ★ 2026-12-09：不发货 SKU 没命中就不出空表（别每店都多一张空 sheet）
+        if sd == "HOLD_SKU" and not rows_out:
+            continue
         out["%s %s" % (store, suffix)] = {
             "rows": rows_out,
             "total": {"参考单号": "合计", "平台SKU": "%d 单" % tot_ord, "件数": tot_qty,
@@ -856,11 +862,14 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
     PW_EXTRA = ["仓库"]           # 帕沃尔仓多一列：加州3仓 / kansas仓
     PW_EXTRA_WIDTH = [14]
     WH_FILL = {"HX": "DDEBF7", "PW": "E2EFDA", "MISS": "FCE4E4", "PRESALE": "FFF2CC",
-               "PRESALE15": "FDE9D9", "timeout": "FFD9D9"}
+               "PRESALE15": "FDE9D9", "timeout": "FFD9D9", "HOLD_SKU": "E4DFEC"}
     # ★ 2026-12-04：「即将超时」sheet 的列（要让人工一眼看出"还剩几小时、哪个单"）。
     #   顺序按处理优先级：单号 → 状态 → 截止时间 → 剩余 → 级别。
     TIMEOUT_COLS = ["参考单号", "平台SKU", "状态", "截止时间", "剩余小时", "级别"]
     TIMEOUT_WIDTH = [26, 26, 10, 20, 10, 10]
+    # ★ 2026-12-09：「不发货SKU」sheet 的列（单号 → SKU → 店铺 → 件数 → 原因）。
+    HOLD_COLS = ["参考单号", "平台SKU", "店铺", "件数", "拆仓原因"]
+    HOLD_WIDTH = [26, 26, 14, 8, 46]
 
     hdr_fill = PatternFill("solid", fgColor="1F4E79")
     hdr_font = Font(color="FFFFFF", bold=True, size=11)
@@ -874,6 +883,9 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
         order.append("%s 预售" % store)      # D 组（2026-11-12 用户令；2026-11-19 起按面板判）
     if has_presale15(store):
         order.append("%s 15天预售" % store)  # ★ 2026-11-19 用户令：15 天预售单独一张
+    # ★ 2026-12-09 用户令：不发货 SKU 单独一张 sheet（标记店铺），紧跟预售之后
+    if "%s 不发货SKU" % store in sheets:
+        order.append("%s 不发货SKU" % store)
     # ★ 2026-12-04：即将超时放在失败订单**之前**（它最急，要第一眼看到）
     if "%s 即将超时" % store in sheets:
         order.append("%s 即将超时" % store)
@@ -901,6 +913,10 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
             if blk.get("side") == "timeout":
                 cols = list(TIMEOUT_COLS)
                 widths = list(TIMEOUT_WIDTH)
+            # ★ 2026-12-09：「不发货SKU」有自己的列（含店铺标记）
+            if blk.get("side") == "HOLD_SKU":
+                cols = list(HOLD_COLS)
+                widths = list(HOLD_WIDTH)
         ws.append(cols)
         for c in range(1, len(cols) + 1):
             cell = ws.cell(row=1, column=c)

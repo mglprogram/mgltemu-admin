@@ -62,7 +62,7 @@ HX_WAREHOUSE = "ZOO WAREHOUSE ⑥美西"
 #:   加一个放预售订单的 sheet-D」；次日口径：「从明天出现的预售款收录到预售 sheet 中」，
 #:   随后又定了「203311-4SetA 删除收录」）。
 #: `PRESALE` 收**整单全是预售款**的单（不再走 A/B，也不进缺货）——预售＝等补货，本批不发。
-GROUPS = ("PRESALE15", "PRESALE", "PW", "HX", "MISS")
+GROUPS = ("HOLD_SKU", "PRESALE15", "PRESALE", "PW", "HX", "MISS")
 
 #: 预售款（去品牌前缀后的 `款号-套数`，不含尺码；大小写按 `norm_sku` 的大写口径）
 #: ★ 2026-11-12 用户二次口径：「203311-4SetA 删除收录」。
@@ -384,6 +384,57 @@ def is_presale15(key: str, store: str = "") -> bool:
     return False
 
 
+# ---------------------------------------------------------------- 不发货 SKU（2026-12-09）
+#: 用户 2026-12-09 令：102105-3BGR-XXL 单独一张 sheet、标记店铺、**不下单发货**，
+#: 以后发货总链都这么处理。数据在 config/temu_hold_skus.json（改名单只改 JSON）。
+#: ★ 不分店铺：只要 SKU 命中款号+尺码就收录（品牌前缀 BHY-/BS-/BD-/BK- 一律忽略）。
+_HOLD_PATH = Path(_WS) / "config" / "temu_hold_skus.json"
+_HOLD_CACHE: list | None = None
+
+
+def load_hold_skus(force: bool = False) -> list:
+    """`[{"style": "102105-3BGR", "sizes": ["XXL"]}]`；文件缺失/坏掉返回 []（不影响主流程）。"""
+    global _HOLD_CACHE
+    if _HOLD_CACHE is not None and not force:
+        return _HOLD_CACHE
+    out = []
+    try:
+        raw = json.loads(_HOLD_PATH.read_text(encoding="utf-8"))
+        for it in raw.get("items") or []:
+            style = str(it.get("style") or "").strip().upper()
+            if not style:
+                continue
+            sizes = {str(s).strip().upper() for s in (it.get("sizes") or [])}
+            out.append({"style": style, "sizes": sizes})
+    except Exception:  # noqa: BLE001
+        out = []
+    _HOLD_CACHE = out
+    return out
+
+
+def is_hold_sku(key: str) -> bool:
+    """这个 SKU 是否命中「不发货」名单（纯函数）。
+
+    传完整 SKU（`BHY-102105-3BGR-XXL`）或去前缀的货号（`102105-3BGR-XXL`）都可以。
+    款号段匹配（`102105-3BGR`，忽略品牌前缀），再按尺码收窄；
+    名单里 sizes 为空 = 该款号全尺码都拦。
+    """
+    items = load_hold_skus()
+    if not items:
+        return False
+    k = brand_tail(norm_sku(key))
+    for it in items:
+        style = it["style"]
+        if not (k == style or k.startswith(style + "-")):
+            continue
+        if not it["sizes"]:          # 空尺码 = 整款拦
+            return True
+        size = _size_of_sku(k, style)
+        if str(size).strip().upper() in it["sizes"]:
+            return True
+    return False
+
+
 def presale15_desc(store: str = "") -> str:
     """给人看的「15 天预售名单」；给 store 就只列那家店。"""
     cfg = load_presale15()
@@ -677,7 +728,7 @@ def allocate(orders: list, pw_idx: dict, lx_idx: dict, prefer: str = "HX",
         by_wh = _pw_by_wh(pw_idx.get(rk) or [])
         left_wh[k] = {w: int(by_wh.get(w) or 0) for w in PW_SHIP_WH}
 
-    out = {"PRESALE15": [], "PRESALE": [], "PW": [], "HX": [], "MISS": []}
+    out = {"HOLD_SKU": [], "PRESALE15": [], "PRESALE": [], "PW": [], "HX": [], "MISS": []}
 
     def _pw_wh_for(need: dict) -> str:
         """整单能不能从**同一个**帕沃尔发货仓发出；能就返回仓名（加州3仓优先）。
@@ -756,6 +807,21 @@ def allocate(orders: list, pw_idx: dict, lx_idx: dict, prefer: str = "HX",
             rk, matched = resolved.get(k, (k, ""))
             lines.append((o, k, q, rk, matched))
             need[k] = need.get(k, 0) + q       # 同单同 SKU 多行要累加
+
+        # ---- 不发货 SKU（2026-12-09 用户令，优先级最高）----
+        #   ★ 不分店铺：只要整单所有行都命中 config/temu_hold_skus.json（如 102105-3BGR-XXL）
+        #     ⇒ 收进 HOLD_SKU 组，**绝不下单发货**，只在报表里单独一张 sheet 标店铺。
+        #     放在预售/拆仓之前，确保这些单不占用/不消耗 HX/PW 的库存余量。
+        if lines and all(is_hold_sku(o.get("sku") or "") for o, _k, _q, _rk, _m in lines):
+            for o, k, q, rk, matched in lines:
+                rec = dict(o, key=k)
+                if matched:
+                    rec["matched_key"] = rk
+                    rec["matched_by"] = matched
+                rec["why"] = "不发货 SKU（配置 temu_hold_skus.json）→ 单独 sheet 标记店铺，本批不发"
+                rec["wh"] = ""
+                out["HOLD_SKU"].append(rec)
+            continue
 
         # ---- D 组：已开预售的款（BHY / BEL）----
         # ★★★ 2026-11-23 用户令（**改口径**）：
@@ -904,7 +970,7 @@ def allocate(orders: list, pw_idx: dict, lx_idx: dict, prefer: str = "HX",
 
 #: 去重时的收敛优先级（★ 2026-11-12：最保守的排前面 —— 宁可交人工，也不重复买面单）
 #: D（预售）排最前：预售单是「等补货」的明确归属，不许被别的组抢走。
-GROUP_PRIORITY = ("PRESALE15", "PRESALE", "MISS", "HX", "PW")
+GROUP_PRIORITY = ("HOLD_SKU", "PRESALE15", "PRESALE", "MISS", "HX", "PW")
 
 
 def merge_dup_lines(groups: dict) -> dict:
@@ -1057,6 +1123,27 @@ def read_orders_from_api(store: str, limit: int = 0) -> list:
     return [o for o in out if o["ord"]]
 
 
+def _load_json_retry(path: str, tries: int = 8, wait: float = 1.5) -> dict:
+    """读库存 json，撞上别人正在写就等一会儿再读。
+
+    ★ 2026-12-03 真机：七店并行时每家 refresh_stock 都在写同一份
+      `pw-stock.json` / `linxing-stock.json`，`split` 撞进「写了一半」的窗口会抛
+      `UnicodeDecodeError`，被判成结构性问题 ⇒ 整店当天一单不发（BAN / BE）。
+      根治是让写方原子替换（`fetch_pw_stock.py` / `fetch_linxing_stock.py` 已改），
+      这里是读方的兜底：解不出来就小睡重读，仍不行才把原始异常抛出去。
+    """
+    last = None
+    for i in range(max(1, tries)):
+        try:
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)
+        except (UnicodeDecodeError, json.JSONDecodeError) as ex:
+            last = ex
+            if i + 1 < tries:
+                time.sleep(wait)
+    raise last if last else RuntimeError("读不到 %s" % path)
+
+
 def main() -> int:
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -1081,8 +1168,8 @@ def main() -> int:
         if not os.path.exists(a.file):
             print("[FAIL] 文件不存在：%s" % a.file, file=sys.stderr)
             return 42
-    pw = json.load(open(PW_JSON, encoding="utf-8"))
-    lx = json.load(open(LX_JSON, encoding="utf-8"))
+    pw = _load_json_retry(PW_JSON)
+    lx = _load_json_retry(LX_JSON)
     pw_idx = build_index(pw.get("items") or [], ("sku", "name"), wh_filter=PW_SHIP_WH,
                          relaxed=True)
     lx_idx = build_index(lx.get("items") or [], ("productName", "sku"), relaxed=True)
