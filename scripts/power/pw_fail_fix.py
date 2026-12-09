@@ -8,10 +8,11 @@
       还有一种情况：这个失败订单本在来 xx 仓，但是 Fnsku 在另一个仓库有货，
       那你就可以先修改成那个仓的 Fnsku，然后再修改成有货的仓，再去重新下单」
 
-⇒ 每单只落三种方案之一（判不了的**绝不动**）：
+⇒ 每单只落四种方案之一（判不了的**绝不动**）：
     SAME_WH  同仓换 Fnsku：该仓有代发库存、Fnsku 与订单当前那个不同 → 只改 ck_sku[]
     CROSS_WH 跨仓：原仓没有可用 Fnsku、另一个仓有 → **先改仓（页面下拉提交）再改 Fnsku → 再下单**
-    MANUAL   都换不了 / 订单当前 Fnsku 就是唯一有货的 / 不是「下单失败」→ 交人工，脚本不碰
+    RETRY    当前 Fnsku 就是该仓唯一有货的 → **不改 SKU、直接重新下单**（2026-12-09 用户令）
+    MANUAL   都换不了 / 不是「下单失败」→ 交人工，脚本不碰
     判定唯一依据＝帕沃尔库存页（`pw_hwc_stock.stock_rows`，代发库存 > 0，库龄高者优先）。
 
 用法
@@ -160,8 +161,14 @@ def plan_row(order: dict, rows: list, left: dict) -> dict:
     # ③ 都换不了
     only_cur = [r for r in pool(wh0) if str(r["fnsku"]) == cur_fn]
     if only_cur:
-        out["why"] = ("该仓只有订单当前那个 Fnsku（%s）有货、其余都没货 ⇒ 换不了"
-                      "（补货或等它回仓）" % (cur_fn or "-"))
+        # ★★ 2026-12-09 用户令「继续重新下单」：该仓只有订单当前那个 Fnsku 有货时，
+        #   不改 SKU、直接重试下单。以前判 MANUAL 交人工，用户要求直接重下。
+        #   取货最多的那条记 avail/age 供日志看；fnsku 留 cur_fn（apply_one 会跳过改单）。
+        pick = only_cur[0]
+        out.update({"plan": "RETRY", "fnsku": str(pick["fnsku"]),
+                    "avail": pick["avail"], "age": pick["age"],
+                    "why": "该仓只有订单当前 Fnsku（%s）有货 → 不改 SKU，直接重新下单"
+                           % (cur_fn or "-")})
     else:
         out["why"] = "两个发货仓都没有可分配的代发库存 Fnsku → 补货/人工"
     return out
@@ -190,7 +197,7 @@ def build_plan(orders: list, stock_by_sku: dict, per_sku_limit: int = 0) -> list
                         "why": "本 SKU 本轮已达上限 %d 单（--max-per-sku）" % per_sku_limit})
             continue
         p = plan_row(o, rows, left)
-        if p["plan"] in ("SAME_WH", "CROSS_WH"):
+        if p["plan"] in ("SAME_WH", "CROSS_WH", "RETRY"):
             left[p["fnsku"]] = left.get(p["fnsku"], 0) - 1
             cnt[sku_q] += 1
         out.append(p)
@@ -203,7 +210,7 @@ def cap_plan(plan: list, max_fix: int) -> list:
         return plan
     n = 0
     for p in plan:
-        if p["plan"] in ("SAME_WH", "CROSS_WH"):
+        if p["plan"] in ("SAME_WH", "CROSS_WH", "RETRY"):
             if n >= max_fix:
                 p["plan"] = "MANUAL"
                 p["why"] = "超过本轮上限 --max-fix=%d，下一轮再修" % max_fix
@@ -215,10 +222,11 @@ def cap_plan(plan: list, max_fix: int) -> list:
 def summarize(plan: list, fixed_ok: list | None = None) -> dict:
     """给 pipeline / 报告用的小结（纯函数）。"""
     c = Counter(p.get("plan") for p in plan)
-    todo = c.get("SAME_WH", 0) + c.get("CROSS_WH", 0)
+    todo = c.get("SAME_WH", 0) + c.get("CROSS_WH", 0) + c.get("RETRY", 0)
     ok = len(fixed_ok or [])
     return {"total": len(plan), "same_wh": c.get("SAME_WH", 0),
-            "cross_wh": c.get("CROSS_WH", 0), "manual": c.get("MANUAL", 0),
+            "cross_wh": c.get("CROSS_WH", 0), "retry": c.get("RETRY", 0),
+            "manual": c.get("MANUAL", 0),
             "fixed_ok": ok, "left": max(0, todo - ok)}
 
 
@@ -268,6 +276,14 @@ def apply_one(pg, item: dict, commit: bool, log=print) -> dict:
     import pw_hwc_flow as FL  # noqa: PLC0415
     FL.arm(pg)
     r = {"po": item["po"], "plan": item["plan"], "ok": False, "steps": [], "why": ""}
+
+    # ★ 2026-12-09 用户令「继续重新下单」：RETRY = 当前 Fnsku 有货，不改仓、不改 SKU，
+    #   直接交给后面的 place() 下单代发。这里只标记 ok，避免 fix_one_sku 把有货的 SKU 改掉。
+    if item["plan"] == "RETRY":
+        r["steps"].append({"retry": item.get("fnsku") or "", "ok": True,
+                           "why": item.get("why") or ""})
+        r["ok"] = True
+        return r
 
     if item["plan"] == "CROSS_WH":
         wh = item["to_wh"]
@@ -412,7 +428,7 @@ def main() -> int:
 
     plan = cap_plan(build_plan(orders, stock_by_sku, per_sku_limit=a.max_per_sku), a.max_fix)
     by_po = {str(o["po"]): o for o in orders}
-    fixable = [p for p in plan if p["plan"] in ("SAME_WH", "CROSS_WH")]
+    fixable = [p for p in plan if p["plan"] in ("SAME_WH", "CROSS_WH", "RETRY")]
     for p in fixable:
         o = by_po.get(p["po"]) or {}
         p["id"] = o.get("id")

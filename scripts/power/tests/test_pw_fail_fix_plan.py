@@ -54,6 +54,8 @@ def test_fail_fix_reads_plan_from_disk(tmp_path, monkeypatch):
     out = tmp_path
     plan = [{"po": "PO-1", "plan": "CROSS_WH", "to_wh": "kansas仓",
              "fnsku": "FNSKU1", "why": "加州3仓无货"},
+            {"po": "PO-3", "plan": "RETRY", "fnsku": "FNSKU3",
+             "why": "当前 Fnsku 有货，直接重下"},
             {"po": "PO-2", "plan": "MANUAL", "why": "两个仓都没有"}]
     (out / "pw_fail_round1.json").write_text(
         json.dumps(plan, ensure_ascii=False), encoding="utf-8")
@@ -63,10 +65,10 @@ def test_fail_fix_reads_plan_from_disk(tmp_path, monkeypatch):
     ctx = {"out_dir": str(out), "params": {}, "fail_plan": None, "store": "BEL"}
 
     res = F.step_fail_fix(ctx, log=lambda *a, **k: None)
-    assert res["fail_fix"] == 1, res
-    assert ("open", ["PO-1"]) in seen, seen        # 只把「可自动修」的那单带进页面
+    assert res["fail_fix"] == 2, res
+    assert ("open", ["PO-1", "PO-3"]) in seen, seen        # 只把「可自动修」的那单带进页面
     assert ("apply", "PO-1") in seen
-    assert ("place", ["PO-1"]) in seen
+    assert ("place", ["PO-1", "PO-3"]) in seen
     assert ctx["fail_plan"] == plan                # 读回内存，后续步骤复用
 
 

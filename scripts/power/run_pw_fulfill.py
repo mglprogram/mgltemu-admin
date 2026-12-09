@@ -197,7 +197,7 @@ def step_query(ctx: dict, log=print) -> dict:
       接口异常或 `TEMU_PW_ALL_VIA_API=0` 时回落原 DOM 实现。
     """
     import os as _os  # noqa: PLC0415
-    if _os.environ.get("TEMU_PW_ALL_VIA_API", "1") not in ("0", "false", "False"):
+    if _via_api("TEMU_PW_ALL_VIA_API"):
         try:
             return _query_via_api(ctx, log=log)
         except Exception as ex:  # noqa: BLE001
@@ -412,7 +412,7 @@ def step_fail_scan(ctx: dict, log=print) -> dict:
       再用 `PWApi.stock()` 只读查库存定方案；产物 `pw_fail_round<N>.json` 结构不变。
     """
     import os as _os  # noqa: PLC0415
-    if _os.environ.get("TEMU_PW_ALL_VIA_API", "1") not in ("0", "false", "False"):
+    if _via_api("TEMU_PW_ALL_VIA_API"):
         try:
             return _fail_scan_via_api(ctx, log=log)
         except Exception as ex:  # noqa: BLE001
@@ -476,7 +476,7 @@ def step_fail_scan(ctx: dict, log=print) -> dict:
     for p in plan:
         log("   %-8s %-26s %s %s" % (p.get("plan"), p.get("po"),
                                      p.get("fnsku") or "-", (p.get("why") or "")[:80]))
-    return {"scan": len(plan), "fixable": len([p for p in plan if p["plan"] in ("SAME_WH", "CROSS_WH")]),
+    return {"scan": len(plan), "fixable": len([p for p in plan if p["plan"] in ("SAME_WH", "CROSS_WH", "RETRY")]),
             "manual": len([p for p in plan if p["plan"] == "MANUAL"]), "path": path}
 
 
@@ -497,8 +497,14 @@ def _fail_fix_via_api(ctx: dict, log=print) -> dict:
             ctx["fail_plan"] = plan
             log("   方案来自磁盘：%s（%d 条）" % (os.path.basename(path), len(plan or [])))
 
+    # ★ RETRY（当前 Fnsku 有货、不改 SKU 直接下单）不能用 FX.fix_order（那是换 SKU）。
+    #   分离出来交给页面版 place() 直接重下。
+    import pw_fail_fix as _FF  # noqa: PLC0415
+    retry_pos = [str(p.get("po")) for p in (plan or []) if p.get("plan") == "RETRY"]
+    if retry_pos:
+        log("   RETRY %d 单（当前 Fnsku 有货）→ 页面版直接重新下单" % len(retry_pos))
     fixable = [p for p in (plan or []) if p.get("plan") in ("SAME_WH", "CROSS_WH")]
-    if not fixable:
+    if not fixable and not retry_pos:
         log("   没有可自动修的失败单")
         return {"fail_fix": 0, "mode": "api"}
 
@@ -522,7 +528,17 @@ def _fail_fix_via_api(ctx: dict, log=print) -> dict:
         else:
             bad.append([po, r.get("why") or r.get("err") or r.get("api") or "失败"])
     log("   接口版修失败单：ok=%d fail=%d" % (len(ok), len(bad)))
-    return {"fail_fix": len(ok), "ok": ok, "fail": bad, "mode": "api"}
+    # RETRY：不改 SKU，页面版 place() 直接下单代发 + 回读
+    retry_res = {}
+    if retry_pos:
+        try:
+            pg = _FF._open_split(retry_pos, "pwretry", log=log)
+            retry_res = _FF.place(pg, retry_pos, True, log=log)
+        except Exception as ex:  # noqa: BLE001
+            log("   ⚠ RETRY 直接下单异常（%s）" % str(ex)[:100])
+            retry_res = {"place": "error", "why": str(ex)[:100]}
+    return {"fail_fix": len(ok), "ok": ok, "fail": bad,
+            "retry": retry_res, "mode": "api"}
 
 
 def _query_via_api(ctx: dict, log=print) -> dict:
@@ -602,7 +618,7 @@ def _fail_scan_via_api(ctx: dict, log=print) -> dict:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(orders, f, ensure_ascii=False, indent=1)
     ctx["fail_plan"] = orders
-    fixable = [x for x in orders if x.get("plan") in ("SAME_WH", "CROSS_WH")]
+    fixable = [x for x in orders if x.get("plan") in ("SAME_WH", "CROSS_WH", "RETRY")]
     log("   接口版失败单扫描：%d 单（可修 %d）→ %s"
         % (len(orders), len(fixable), path))
     for x in orders[:8]:
@@ -650,7 +666,7 @@ def step_fail_fix(ctx: dict, log=print) -> dict:
         else:
             log("   没有方案文件 %s —— 先跑 --stage fail_scan" % path)
             plan = []
-    fixable = [p for p in (plan or []) if p.get("plan") in ("SAME_WH", "CROSS_WH")]
+    fixable = [p for p in (plan or []) if p.get("plan") in ("SAME_WH", "CROSS_WH", "RETRY")]
     if not fixable:
         log("   没有可自动修的失败单")
         return {"fail_fix": 0}

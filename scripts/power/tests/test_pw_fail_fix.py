@@ -59,12 +59,16 @@ def test_same_warehouse_picks_in_stock_different_fnsku():
     assert p["to_wh"] == "加州3仓"
 
 
-def test_same_warehouse_never_picks_current_fnsku():
-    """该仓唯一有货的就是订单当前那个 Fnsku ⇒ 换它等于没换，必须判 MANUAL。"""
+def test_same_warehouse_current_fnsku_is_retry():
+    """该仓唯一有货的是订单当前 Fnsku ⇒ 不改 SKU、直接重新下单（2026-12-09 用户令）。
+
+    以前判 MANUAL 交人工；用户明确要求「继续重新下单」。
+    """
     rows = [_row("FNOLD00001", "加州3仓", 9)]
     p = X.plan_row(_order(), rows, {})
-    assert p["plan"] == "MANUAL", p
-    assert "换不了" in p["why"]
+    assert p["plan"] == "RETRY", p
+    assert p["fnsku"] == "FNOLD00001", "RETRY 保留当前 Fnsku（apply_one 不改 SKU）"
+    assert "重新下单" in p["why"]
 
 
 def test_cross_warehouse_when_original_has_nothing():
@@ -94,6 +98,24 @@ def test_no_stock_anywhere_is_manual():
     p = X.plan_row(_order(), [_row("FNOLD00001", "加州3仓", 0), _row("FNKAN00003", "kansas仓", 0)], {})
     assert p["plan"] == "MANUAL"
     assert p["fnsku"] == ""
+
+
+def test_retry_apply_one_does_not_change_sku():
+    """RETRY 的 apply_one 不许调 fix_one_sku（有货的 SKU 不能被换掉）。"""
+    import types  # noqa: PLC0415
+    FL = types.ModuleType("pw_hwc_flow")
+    FL.arm = lambda pg: None
+    FL.CK = {}
+    called = {"fix": False}
+    FL.fix_one_sku = lambda *a, **k: called.update(fix=True) or {"ok": True}
+    sys.modules["pw_hwc_flow"] = FL
+    try:
+        r = X.apply_one(object(), {"po": "PO-1", "plan": "RETRY",
+                                   "fnsku": "FNOLD00001"}, True, log=lambda *a: None)
+        assert r["ok"] is True, r
+        assert called["fix"] is False, "RETRY 不能换 SKU"
+    finally:
+        sys.modules.pop("pw_hwc_flow", None)
 
 
 def test_already_placed_orders_are_never_touched():
@@ -151,10 +173,11 @@ def test_max_per_sku_limit():
 
 
 def test_summarize_counts():
-    plan = [{"plan": "SAME_WH"}, {"plan": "CROSS_WH"}, {"plan": "MANUAL"}]
+    plan = [{"plan": "SAME_WH"}, {"plan": "CROSS_WH"}, {"plan": "RETRY"},
+            {"plan": "MANUAL"}]
     s = X.summarize(plan, ["PO-1", "PO-2"])
-    assert s == {"total": 3, "same_wh": 1, "cross_wh": 1, "manual": 1,
-                 "fixed_ok": 2, "left": 0}, s
+    assert s == {"total": 4, "same_wh": 1, "cross_wh": 1, "retry": 1, "manual": 1,
+                 "fixed_ok": 2, "left": 1}, s
 
 
 # ---------------------------------------------------------------- 安全：只在本次帕沃尔的单上动手
