@@ -56,15 +56,55 @@ INNER = {
     "TEMU-Today-Sales": r"scripts\tasks\run_temu_today_sales.cmd",
     "TEMU-OMS-Orders-Daily": r"scripts\tasks\run_temu_oms_orders.cmd",
     "TEMU-Stock-Track-Daily": r"scripts\tasks\run_temu_stock_track.cmd",
+    # ---- 第 1 批（2026-12-09）：链条长、失败模式多，agent 诊断有净收益 ----
+    # 依据 docs\定时任务迁移DSH评估.md 第五节。
+    "TEMU-Shipment-Track-Daily": r"scripts\tasks\run_temu_shipment_track.cmd",
+    "TEMU-Chase-Stock-Sync": r"scripts\tasks\run_chase_stock_sync.cmd",
+    "TEMU-SHEIN-OnSale-Daily": r"scripts\tasks\run_shein_onsale.cmd",
+    # ⚠ 这两个的入口不在 TEMU 仓库 —— 在 skill 目录里。
+    #   2026-12-09 首次迁移时写成 scripts\tasks\run_watch*.cmd，dsh_run.py
+    #   直接 rc=90 bad usage（文件不存在），由 agent 自己读盘定位到真路径。
+    #   用绝对路径：run_via_dsh 的 dsh.inner 支持绝对路径。
+    "SHEIN-Campaign-Watch-Weekly":
+        r"C:\Users\saing\.agents\skills\shein-campaign\scripts\run_watch.cmd",
+    "SHEIN-Campaign-Closing-Daily":
+        r"C:\Users\saing\.agents\skills\shein-campaign\scripts\run_watch_closing.cmd",
+    "TEMU-Presale-Panel-Sync": r"scripts\tasks\run_presale_sync.cmd",
+    "TEMU-HX-Sync-0630-1230-1830": r"scripts\tasks\run_hx_sync.cmd",
+    "TEMU-SHEIN-Stock-Sync": r"scripts\tasks\run_shein_stock_apply.cmd",
 }
 
 # Left on the direct path, with the reason recorded in the registry.
+#
+# ★ 2026-12-09 补齐（依据 docs\定时任务迁移DSH评估.md）：
+#   这里把「不能迁 / 不该迁」的判据写全，避免下次 dry-run 又出现一堆
+#   "not in INNER and not excluded" 的 WARN —— 那种状态等于"没人想过"。
 EXCLUDED = {
     "DailyReminder1440": "弹窗提醒本身就是功能，交给 agent 没有收益且会失去窗口",
     "WorkBuddyAutoSignin": "pythonw.exe 无控制台直跑，已稳定；套 LLM 只是多一个外部依赖",
     "WorkBuddyGrowthPoll": "同上：无控制台直跑，已稳定",
     "CreateDailyFolder_Lehang_0900": "一行 PowerShell mkdir，没有可修复的空间",
     "TEMU_Bottom_DailyStockSync": "入口归 temu-bottom-stock-sync 技能自己管，不在本仓库",
+    # --- 不能迁：会自伤或失去功能 ---
+    "WorkBuddy-Proxy-Sentinel": "它会 kill 并重启 DSH 宿主进程；跑在 DSH 会话里等于把自己杀掉，永远无法完成",
+    "DSH-Lark-Bridge": "长驻桥接进程（launcher.mjs 常驻不退）；DSH 的 job object 会掐掉后台进程",
+    "Antigravity-Bridge-Keepalive": "守护 DSH 自己的模型路由(8737)，循环依赖；且 30 分钟一次高频探活，套 LLM 纯浪费",
+    "Gemini-Gateway-Keepalive": "守护 DSH 的 Gemini 网关(8738)，同上循环依赖",
+    # --- 不建议迁：收益接近零 ---
+    "TEMU-Memory-Guard": "内存回收，失败无诊断价值；且内存紧张时恰恰是 DSH 最不该再起会话的时候",
+    "DSH-ImagePatch-Repair": "打补丁，失败信息已在日志；它在修 DSH，不该依赖 DSH",
+    # --- 单独决策：保持直跑 ---
+    "TEMU-Pending-Confirm-Daily": "165 分钟超时 + 独占 BHY/BEL 窗口 + 逐单点击；agent 中断会留半完成状态，DSH verdict 对长任务无额外收益",
+    "Powerwarehouse-SKU-Migrate-Daily": "入口在 powerwarehouse-ops 技能；且是写操作（改帕沃尔后台 Fnsku），agent 自行重试有风险",
+    "TEMU-Auth-Keepalive": "所有 TEMU 任务的前置续票，套一层 DSH 反而增加失败面",
+    # --- 第 2 批：可迁但收益有限，等第 1 批观察后再定 ---
+    "Ops-Daily-Digest": "本身就是汇总器，失败原因已写进产物；等第 1 批稳定后再迁",
+    "TEMU-Stock-LX-Evening": "拉库存，失败一眼可见；第 2 批候补",
+    "TEMU-OMS-Abnormal-Export-Daily": "导出，失败一眼可见；第 2 批候补",
+    "TEMU-BH2-Stock-Notice": "推消息，失败一眼可见；第 2 批候补",
+    "TEMU-Shein-Egress-Guard": "网络出口守卫，本身就在处理异常；第 2 批候补",
+    # --- 需先改外部技能 ---
+    "TEMU-HX-Smart-Ship": "40 分钟占三店窗口；链条最长最需要诊断，但建议单独试迁一轮观察，不随批次走",
 }
 
 
