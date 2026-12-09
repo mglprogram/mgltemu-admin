@@ -50,15 +50,25 @@ PROJCACHE = DSH_HOME / "storages" / "session_projcache" / "sessions"
 WORKBUDDY_DB = Path.home() / ".workbuddy" / "workbuddy.db"
 
 # 只纳入这些关键词相关的 Windows 任务（排除 OneDrive/WPS/HP/Realtek 等系统噪音）
+#
+# ★ 2026-12-09 补齐（用户问「是不是都统计到了面板」）：原来只有 36/54 个，
+#   漏掉的全是**我们自己建的服务类任务**，其中 3 个正在失败却完全看不见：
+#     · Antigravity-Bridge-Keepalive / Gemini-Gateway-Keepalive —— 每 30 分钟保活，rc=1
+#     · bsk-daemon                                   —— 0xC000013A
+#   这些恰恰是最需要面板暴露的那类（没人在会话里盯着它们）。
+#   ⇒ 加 dsh- / keepalive / lark / bsk / ops-daily / shein-campaign。
+#   `sscdriver` 仍不纳入（系统驱动更新，与业务无关）。
 INTEREST_KEYWORDS = (
     "temu", "bel", "bhy", "pw", "powerwarehouse", "power", "fnsku", "sku",
     "滞销", "slow", "stock", "shipping", "fund", "copilot", "workbuddy",
     "reminder", "folder", "invoice", "overdue", "abnormal", "限流", "底部", "bottom",
     "tk-", "bd-", "archive-cleanup", "automationpanel",
+    # 2026-12-09 补齐：自建服务类任务（原先因关键词没覆盖而漏显）
+    "dsh-", "keepalive", "lark", "bsk", "ops-daily", "shein-campaign",
 )
 EXCLUDE_KEYWORDS = (
     "onedrive", "wps", "office", "doubao", "rtkaud", "hp ", "printer",
-    "defender", "windows", "edge", "nvidia", "adobe",
+    "defender", "windows", "edge", "nvidia", "adobe", "sscdriver",
 )
 
 # ---------------------------------------------------------------- 中文标注
