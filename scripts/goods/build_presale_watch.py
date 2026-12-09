@@ -47,10 +47,10 @@ LIVE = ROOT / "data" / "presale-live.json"
 PRESALE15 = ROOT / "data" / "presale-15d.json"
 OUT = DATA / "presale-watch.json"
 PRESALE_DAYS = 7
-#: ★ 2026-11-26 用户：「会不会把数据上传到修改库存-预售的面板」——
-#:   后台实读超过这个小时数就判为「过期数据」，面板 live.staleWarn=True。
-#:   12 小时 = 跨过一次日更没跑就报警（日更按 6:30/12:30/18:30 三档）。
-STALE_WARN_HOURS = 12
+#: ★ 2026-12-09 用户：「8 小时已经不能算新了」⇒ 从 12 小时收紧到 3 小时。
+#:   定时任务按 07:00 / 12:00 / 18:00 跑，间隔 5~6 小时；
+#:   超过 3 小时基本就意味着最近一次没抓到（该店是上一班的旧数据）。
+STALE_WARN_HOURS = 3
 
 #: SHEIN 的店铺筛选按钮（用户 2026-11-12 指定：BS / BD / BAN / BE）
 SHEIN_STORES = ["BS", "BD", "BAN", "BE"]

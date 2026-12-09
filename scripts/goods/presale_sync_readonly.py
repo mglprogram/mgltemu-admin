@@ -63,6 +63,79 @@ def probe(store: str) -> int:
         return 0
 
 
+# ---------------------------------------------------------------- 自愈
+def heal_pages(port: int, store: str, log=print) -> int:
+    """清掉卡死的标签页，并确保有一个能响应的 goods/list 页。返回可用 page 数。
+
+    背景（2026-11-25 / 2026-12-09 多次实测）：
+        紫鸟店铺窗口跑久了，个别标签页的 `Runtime.evaluate` 会永久超时
+        （页面进程挂了，但 target 还在 /json/list 里）。此时 fetch 一律拿不到数据，
+        表现是「某店 0 行 / CDP TimeoutError」。重启窗口太重（会掉登录态），
+        正确做法是**只关那几张卡死的页**，再开一张干净的 goods/list。
+
+    步骤：
+        ① 逐个探页面活性（8s）
+        ② 关掉没响应的（/json/close/<id>，只动 agentseller 域，不碰订单页）
+        ③ 若已无可用 goods/list，新开一张
+    """
+    import asyncio  # noqa: PLC0415
+
+    import cdp_net  # noqa: PLC0415
+
+    async def _alive(ws: str, t: float = 8.0) -> bool:
+        try:
+            await asyncio.wait_for(
+                cdp_net._one_shot(ws, "Runtime.evaluate",
+                                  {"expression": "1+1", "returnByValue": True}), timeout=t)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def _scan():
+        pages = [x for x in cdp_net.http_json("http://127.0.0.1:%d/json/list" % port)
+                 if x.get("type") == "page"
+                 and "agentseller.temu.com" in (x.get("url") or "")]
+        alive, dead = [], []
+        for p in pages:
+            (alive if await _alive(p["webSocketDebuggerUrl"]) else dead).append(p)
+        return alive, dead
+
+    async def _run() -> int:
+        try:
+            alive, dead = await _scan()
+        except Exception as e:  # noqa: BLE001
+            log("  [自愈] 读不了 /json/list：%s" % type(e).__name__)
+            return 0
+        for p in dead:
+            try:
+                cdp_net.http_json("http://127.0.0.1:%d/json/close/%s" % (port, p["id"]))
+            except Exception:  # noqa: BLE001
+                pass                      # 关闭成功返回空体，JSONDecode 属正常
+        if dead:
+            log("  [自愈] 关掉 %d 张卡死页：%s"
+                % (len(dead), ",".join((p.get("url") or "")[-22:] for p in dead)))
+            await asyncio.sleep(3)
+        good = [x for x in alive if "goods/list" in (x.get("url") or "")]
+        if good:
+            log("  [自愈] 剩余可用页 %d（含 goods/list）" % len(alive))
+            return len(alive)
+        log("  [自愈] 没有可用 goods/list → 新开一张")
+        try:
+            await cdp_net.new_tab(port, "https://agentseller.temu.com/goods/list",
+                                  foreground=False)
+            await asyncio.sleep(22)       # 等前端跑起来
+        except Exception as e:  # noqa: BLE001
+            log("  [自愈] 开页失败：%s" % type(e).__name__)
+            return 0
+        return len(alive) + 1
+
+    try:
+        return asyncio.run(_run())
+    except RuntimeError:                  # 已在事件循环里（不应发生，兜底）
+        log("  [自愈] 无法运行（已有事件循环）")
+        return 0
+
+
 def run(cmd: list) -> int:
     p = subprocess.run([str(x) for x in cmd], capture_output=True, text=True,
                        encoding="utf-8", errors="replace", cwd=str(ROOT))
@@ -84,6 +157,8 @@ def main() -> int:
     ap.add_argument("--store", default="", help="只跑某个店（BHY/BEL/KLS）")
     ap.add_argument("--publish", action="store_true", help="重建后发布面板")
     ap.add_argument("--skip-fetch", action="store_true", help="跳过抓取，只用现有数据重建")
+    ap.add_argument("--no-heal", action="store_true",
+                    help="抓取失败时不做自愈（默认会清卡死页并重试一次）")
     a = ap.parse_args()
 
     stores = list(WINDOW) if a.all else ([a.store] if a.store else list(WINDOW))
@@ -108,6 +183,15 @@ def main() -> int:
                 continue
             print("\n$ 回读 %s（端口 %s）" % (st, port), flush=True)
             rc = run([PY, str(G / "fetch_live_oneshot.py"), str(port), CANON[st]])
+            # ★ 2026-12-09 用户：「加自愈」—— 抓失败先自愈一次再重试。
+            #   实测症状是 CDP Runtime.evaluate 永久超时（页面进程挂了但 target 还在），
+            #   重开窗口会掉登录态，所以只清卡死页 + 重开 goods/list。
+            if rc != 0 and not a.no_heal:
+                print("  [自愈] %s 抓取失败 rc=%d → 清理卡死页并重试一次" % (st, rc), flush=True)
+                n = heal_pages(port, st, log=lambda m: print(m, flush=True))
+                if n:
+                    print("  [自愈] 重试回读 %s" % st, flush=True)
+                    rc = run([PY, str(G / "fetch_live_oneshot.py"), str(port), CANON[st]])
             if rc == 0:
                 ok += 1
             else:
