@@ -86,6 +86,25 @@
 
 ---
 
+## 八、落地结果（2026-12-09 完成）
+
+**27 / 42 已走 DSH**（第 1 批 9 个 + 第 2 批 5 个 + 原有 13 个）。剩余 15 个**全部是「不该迁」**，不是没做完。
+
+| 类别 | 数量 | 任务 |
+|---|---|---|
+| ✅ 已走 DSH | **27** | 全部业务主力任务 |
+| ❌ 不能迁 | 8 | WorkBuddy-Proxy-Sentinel、DSH-Lark-Bridge、两个 Keepalive、DailyReminder1440、CreateDailyFolder、WorkBuddyAutoSignin/GrowthPoll |
+| ⚠️ 不建议迁 | 2 | TEMU-Memory-Guard、DSH-ImagePatch-Repair |
+| 🔍 保持直跑 | 3 | TEMU-Pending-Confirm-Daily（165min）、Powerwarehouse-SKU-Migrate-Daily（写操作）、TEMU-Auth-Keepalive（前置） |
+| 🧩 外部技能 | 1 | TEMU_Bottom_DailyStockSync |
+| 🧪 待单独试迁 | 1 | TEMU-HX-Smart-Ship |
+
+实测验证：`SHEIN-Campaign-Watch-Weekly` rc=0（16.1s）、`Ops-Daily-Digest` rc=0。
+
+**为什么要停在 27 而不是 42**：剩下每一个迁过去都是**净损失** ——
+要么会杀掉 DSH 自己，要么失去弹窗功能，要么只是给一行 mkdir 加一次模型调用。
+迁得越多，12-07 那种模型通道单点故障的影响面就越大。
+
 ## 七、建议的落地顺序
 
 ```

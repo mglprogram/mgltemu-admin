@@ -72,6 +72,12 @@ INNER = {
     "TEMU-Presale-Panel-Sync": r"scripts\tasks\run_presale_sync.cmd",
     "TEMU-HX-Sync-0630-1230-1830": r"scripts\tasks\run_hx_sync.cmd",
     "TEMU-SHEIN-Stock-Sync": r"scripts\tasks\run_shein_stock_apply.cmd",
+    # ---- 第 2 批（2026-12-09）：低收益但低风险，统一入口 ----
+    "Ops-Daily-Digest": r"scripts\tasks\run_meow_daily_digest.cmd",
+    "TEMU-Stock-LX-Evening": r"scripts\tasks\run_temu_stock_lx_evening.cmd",
+    "TEMU-OMS-Abnormal-Export-Daily": r"scripts\tasks\run_oms_abnormal_export.cmd",
+    "TEMU-BH2-Stock-Notice": r"scripts\tasks\run_bh2_stock_notice.cmd",
+    "TEMU-Shein-Egress-Guard": r"scripts\tasks\run_shein_egress_guard.cmd",
 }
 
 # Left on the direct path, with the reason recorded in the registry.
@@ -97,12 +103,9 @@ EXCLUDED = {
     "TEMU-Pending-Confirm-Daily": "165 分钟超时 + 独占 BHY/BEL 窗口 + 逐单点击；agent 中断会留半完成状态，DSH verdict 对长任务无额外收益",
     "Powerwarehouse-SKU-Migrate-Daily": "入口在 powerwarehouse-ops 技能；且是写操作（改帕沃尔后台 Fnsku），agent 自行重试有风险",
     "TEMU-Auth-Keepalive": "所有 TEMU 任务的前置续票，套一层 DSH 反而增加失败面",
-    # --- 第 2 批：可迁但收益有限，等第 1 批观察后再定 ---
-    "Ops-Daily-Digest": "本身就是汇总器，失败原因已写进产物；等第 1 批稳定后再迁",
-    "TEMU-Stock-LX-Evening": "拉库存，失败一眼可见；第 2 批候补",
-    "TEMU-OMS-Abnormal-Export-Daily": "导出，失败一眼可见；第 2 批候补",
-    "TEMU-BH2-Stock-Notice": "推消息，失败一眼可见；第 2 批候补",
-    "TEMU-Shein-Egress-Guard": "网络出口守卫，本身就在处理异常；第 2 批候补",
+    # --- 第 2 批：2026-12-09 已迁（原先列为"候补"，现随第 2 批一并迁走）---
+    # Ops-Daily-Digest / TEMU-Stock-LX-Evening / TEMU-OMS-Abnormal-Export-Daily /
+    # TEMU-BH2-Stock-Notice / TEMU-Shein-Egress-Guard  → 见 INNER
     # --- 需先改外部技能 ---
     "TEMU-HX-Smart-Ship": "40 分钟占三店窗口；链条最长最需要诊断，但建议单独试迁一轮观察，不随批次走",
 }
