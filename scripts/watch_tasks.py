@@ -537,7 +537,7 @@ def maybe_repair(st: dict, name: str, rc, cfg: dict, entries: dict,
         print("[watch] %s 不自动重试：%s" % (name, why))
         return "　自动修复：未重试（%s）" % why
 
-    done, detail = AR.trigger(name)
+    done, detail = AR.trigger(name, delay_min=AR.skip_retry_delay(cfg) if rc in AR.SKIP_CODES else 0)
     if done:
         # 先落盘再返回：万一后面推飞书/刷面板炸了，"已经重试过"这条事实不能丢，
         # 否则下一轮会拿同一个 key 再试一次，把上限白烧掉。

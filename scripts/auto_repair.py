@@ -48,8 +48,19 @@ from datetime import datetime
 #:   · 巡检自身 —— 同上（而且它现在正在跑）。
 NEVER_RETRY = frozenset({"AutomationPanel-Refresh", "TEMU-TaskWatch-30min"})
 
-#: 「按设计跳过」的退出码：重试只会再撞一次锁。
+#: 「按设计跳过」的退出码：窗口锁/发布锁被占。
+#:
+#: ★ 2026-12-09 修：以前这里是**硬闸门**（`rc in SKIP_CODES` 直接不重试），
+#:   理由写的是「重试只会再撞一次锁」。但实测下来这条把「跳过」变成了「漏跑」：
+#:   锁被占是**暂时的**（占用者几分钟就结束），而任务当天不会再触发 ——
+#:   2026-12-09 14:00 `TEMU-Today-Sales` rc=6 就是这样，当天再也没补上。
+#:   ⇒ 现在**允许重试，但延迟**：`decide()` 放行并给出 `delay_min`，
+#:     `trigger()` 等那么久再 `Start-ScheduledTask`，让占用者先跑完。
+#:   延迟值 = `DEFAULT_SKIP_RETRY_DELAY_MIN`（默认 15 分钟），可用配置覆盖。
 SKIP_CODES = frozenset({5, 6})
+
+#: rc=5/6 时延后多少分钟再重试（等占用锁的那个任务跑完）。
+DEFAULT_SKIP_RETRY_DELAY_MIN = 15
 
 #: 「今天压根没跑」用的伪结果码（`SCHED_S_HAS_NOT_RUN` = 267011）。
 #: 漏跑比重跑更值得救：任务今天没执行过，补一次不可能造成重复动作。
@@ -78,6 +89,15 @@ def skip_if_next_within(cfg: dict) -> int:
         return DEFAULT_SKIP_IF_NEXT_WITHIN_MIN
 
 
+def skip_retry_delay(cfg: dict) -> int:
+    """rc=5/6 时延迟多少分钟再重试。"""
+    try:
+        return max(0, int(cfg.get("auto_repair_skip_retry_delay_min",
+                                  DEFAULT_SKIP_RETRY_DELAY_MIN)))
+    except (TypeError, ValueError):
+        return DEFAULT_SKIP_RETRY_DELAY_MIN
+
+
 def retry_allowed(name: str, entry: dict | None) -> bool:
     """注册表里这个任务是否**允许**自动重试（默认不允许，必须显式开）。
 
@@ -98,6 +118,9 @@ def decide(name: str, rc, cfg: dict, entry: dict | None, st: dict,
 
     纯函数（不碰网络/不起进程），所有输入都由调用方给，好写测试也好排查。
     顺序按"越靠前越致命"排：安全闸门先于收益判断。
+
+    ★ 2026-12-09：rc=5/6（锁被占）不再是硬闸门，改成**延迟重试**，
+      原因见 `SKIP_CODES` 上方注释。调用方从 `why` 里读不出延迟时用默认值。
     """
     now = now or datetime.now()
 
@@ -106,11 +129,27 @@ def decide(name: str, rc, cfg: dict, entry: dict | None, st: dict,
             return False, "自激风险：这是巡检/面板刷新自己，重试会无限循环"
         return False, "未在注册表开启「自动重试」（重跑等于再执行一次业务动作，必须显式授权）"
 
-    if rc in SKIP_CODES:
-        return False, "rc=%s 是按设计跳过（锁被占），重试只会再撞一次锁" % rc
-
     if rc is None:
         return False, "读不到结果码，无法判断"
+
+    # rc=5/6：锁被占，**要重试但必须延迟**（等占用者跑完）。
+    # 这条放在"距下次运行"之前 —— 锁冲突比排班冲突更具体，先按锁来处理。
+    if rc in SKIP_CODES:
+        delay = skip_retry_delay(cfg)
+        # 若延迟后会撞上下一班，就没必要了：直接等下一班更稳。
+        if minutes_to_next is not None and 0 <= minutes_to_next <= delay:
+            return False, ("rc=%s 是锁被占，但距下次计划运行只有 %.0f 分钟"
+                           "（≤延迟 %d 分钟）→ 等下一班，不补跑"
+                           % (rc, minutes_to_next, delay))
+        if last_run_key and st.get("autorepair_done", {}).get(name) == last_run_key:
+            return False, "这一次锁冲突已经安排过延迟补跑了（等结果）"
+        day = now.date().isoformat()
+        used = _count_today(st, name, day)
+        cap = max_per_day(cfg)
+        if used >= cap:
+            return False, "今天已自动重试 %d 次（上限 %d），不再重跑 —— 需要人工看" % (used, cap)
+        return True, ("rc=%s 是锁被占（按设计跳过）→ 延迟 %d 分钟补跑一次（第 %d 次）"
+                      % (rc, delay, used + 1))
 
     # ★ 2026-11-12 用户口径：「卡死这种情况直接重新刷新就可以了」。
     #   原先这里是**硬闸门**（内存紧张直接不重试），理由是「重载页面会把别的页挤出去，
@@ -168,19 +207,83 @@ def record_attempt(st: dict, name: str, last_run_key: str,
     st.setdefault("autorepair_done", {})[name] = last_run_key
 
 
-def trigger(name: str, timeout: float = 60.0) -> tuple[bool, str]:
+def _schedule_delayed(name: str, safe_name: str, delay_min: float) -> tuple[bool, str]:
+    """延迟 `delay_min` 分钟后再触发任务，**不阻塞调用方**。
+
+    做法：spawn 一个脱离的 powershell，它 `Start-Sleep` 完再 `Start-ScheduledTask`。
+    - `CREATE_NO_WINDOW`：不弹黑框（与全项目口径一致，2026-11-27 立的规矩）
+    - 不放进 DSH 的 job object：看门狗自己就是被调度起来的，
+      子进程若被 job 掐掉，延迟补跑永远不会发生
+    - 日志落在 `_logs/auto-repair/`，事后能查「补跑到底发没发生」
+    """
+    logdir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "..", "_logs", "auto-repair")
+    logdir = os.path.abspath(logdir)
+    try:
+        os.makedirs(logdir, exist_ok=True)
+    except OSError:
+        pass
+    logfile = os.path.join(logdir, "delayed-trigger.log")
+
+    secs = int(delay_min * 60)
+    # 日志格式：把参数先拼成字面量再塞进 PowerShell，避免 -f 占位符被
+    # Get-Date 的花括号/冒号干扰（实测会输出成 "delayed 2026-...T16:17:37min"）。
+    ok_msg = "OK  delayed %.1fmin -> '%s'" % (float(delay_min), safe_name)
+    err_msg = "ERR delayed %.1fmin -> '%s'" % (float(delay_min), safe_name)
+    ps = (
+        "$ErrorActionPreference='Stop';"
+        "Start-Sleep -Seconds %d;"
+        "$ts = Get-Date -Format s;"
+        "try {"
+        "  Start-ScheduledTask -TaskName '%s';"
+        "  Add-Content -Path '%s' -Value \"[$ts] %s\""
+        "} catch {"
+        "  Add-Content -Path '%s' -Value \"[$ts] %s : $($_.Exception.Message)\""
+        "}"
+        % (secs, safe_name, logfile, ok_msg, logfile, err_msg)
+    )
+    try:
+        kw = dict(
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            close_fds=True,
+        )
+        if os.name == "nt":
+            # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+            kw["creationflags"] = 0x08000000 | 0x00000200
+            si = subprocess.STARTUPINFO()
+            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            si.wShowWindow = 0                      # SW_HIDE
+            kw["startupinfo"] = si
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+            **kw
+        )
+    except Exception as e:                          # noqa: BLE001
+        return False, "延迟触发器起不来：%s" % str(e)[:120]
+    return True, "已安排 %d 分钟后补跑" % int(delay_min)
+
+
+def trigger(name: str, timeout: float = 60.0, delay_min: float = 0) -> tuple[bool, str]:
     """异步触发一次任务（`Start-ScheduledTask`，不等结果）。
 
     为什么不等：一个任务可能要跑十几分钟甚至 165 分钟，看门狗必须马上返回，
     否则下一轮巡检会被自己堵住（`MultipleInstances=IgnoreNew` 会直接丢弃）。
+
+    `delay_min` > 0 时**不阻塞等待**，而是 spawn 一个 detached 的延迟触发器：
+    派一个小进程睡够再 `Start-ScheduledTask`。这样看门狗立刻返回，
+    而补跑仍会在锁释放后发生（2026-12-09：rc=5/6 的补跑就靠它）。
 
     ⚠ 用参数化调用而不是拼字符串：任务名里有中文（`TEMU限流监控`）和空格，
     以前踩过 PowerShell 引号转义把命令搞坏、返回 127 的坑。
     """
     if not name:
         return False, "空任务名"
-    ps = ("Start-ScheduledTask -TaskName '%s'"
-          % name.replace("'", "''"))
+    safe = name.replace("'", "''")
+    if delay_min and delay_min > 0:
+        return _schedule_delayed(name, safe, delay_min)
+    ps = "Start-ScheduledTask -TaskName '%s'" % safe
     try:
         p = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],

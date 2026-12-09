@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """钉住「看门狗发现失败 → 自动重跑一次」的规则与红线。
 
 用户 2026-11-03 的要求：
@@ -207,12 +207,34 @@ class TestMemoryPressureNoLongerBlocksRetry:
 
 
 # ---------------------------------------------------------------- ④ 跳过码
-class TestSkipCodesAreNotFailures:
+class TestSkipCodesAreDelayedNotDropped:
+    """rc=5/6（锁被占）**要补跑，但必须延迟** —— 2026-12-09 改。
+
+    旧行为是「永不重试」，理由写「重试只会再撞一次锁」。实测这条把
+    「跳过」变成了「漏跑」：锁是暂时的，占用者几分钟就结束，而任务当天
+    不会再触发（12-09 14:00 TEMU-Today-Sales rc=6 就这么丢了）。
+    ⇒ 现在放行，但 trigger 带 delay_min，等占用者跑完再去。
+    """
+
     @pytest.mark.parametrize("rc", [5, 6])
-    def test_skip_codes_never_retry(self, rc):
+    def test_skip_codes_retry_with_delay(self, rc):
         ok, why = _decide("TEMU-Goods-DailyList", rc=rc)
+        assert ok, "rc=%s 是暂时锁冲突，应当延迟补跑，不该直接放弃" % rc
+        assert "锁被占" in why
+        assert "延迟" in why
+
+    @pytest.mark.parametrize("rc", [5, 6])
+    def test_skip_codes_defer_to_next_run_when_too_close(self, rc):
+        """延迟窗口内就撞下一班 ⇒ 不补跑，直接等下一班（避免白跑）。"""
+        ok, why = _decide("TEMU-Goods-DailyList", rc=rc, minutes_to_next=2)
         assert not ok
-        assert "按设计跳过" in why
+        assert "等下一班" in why
+
+    def test_skip_delay_is_configurable(self):
+        ok, why = _decide("TEMU-Goods-DailyList", rc=5,
+                          cfg={"auto_repair_skip_retry_delay_min": 7})
+        assert ok
+        assert "7 分钟" in why
 
     def test_real_failures_do_retry(self):
         for rc in (1, 2, 42, 267014):
@@ -315,7 +337,7 @@ class TestMaybeRepairBehaviour:
         st = {}
         seen = {}
         monkeypatch.setattr(W, "save_state", lambda s: seen.update(dict(s)))
-        monkeypatch.setattr(AR, "trigger", lambda n, timeout=60.0: (True, "已触发"))
+        monkeypatch.setattr(AR, "trigger", lambda n, timeout=60.0, delay_min=0: (True, "已触发"))
         got = W.maybe_repair(st, "TEMU-Goods-DailyList", 1, CFG,
                              _entries(), "2026-11-03T08:10:00", "",
                              mem_tight=False)
@@ -329,7 +351,7 @@ class TestMaybeRepairBehaviour:
         W = self._mod()
         st = {}
         monkeypatch.setattr(W, "save_state", lambda s: None)
-        monkeypatch.setattr(AR, "trigger", lambda n, timeout=60.0: (False, "拒绝访问"))
+        monkeypatch.setattr(AR, "trigger", lambda n, timeout=60.0, delay_min=0: (False, "拒绝访问"))
         got = W.maybe_repair(st, "TEMU-Goods-DailyList", 1, CFG,
                              _entries(), "k", "", mem_tight=False)
         assert "触发失败" in got
