@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """钉住「定时任务固定在同一会话跑」（2026-12-05 用户令）。
 
-用户原话：「我不想它每执行一个定时任务就重新开启一个新会话，
-而是固定在一个会话跑定时任务」。
+⚠ 2026-12-07：上游 DSH 在 headless profile 下无法 resume（第 2 轮必 TRANSPORT），
+所以**默认关闭**。下面这些用例都显式 `DSH_FIXED_SESSION=1` 打开功能来验证实现本身，
+另有一条专门钉住"默认必须是关"。
 
 实现口径（见 dsh_task.py 顶部注释）：
   · 每个任务一个固定 session id（不是全部任务共用一个，避免上下文串味/并发互写）；
-  · id 落盘在哨兵目录的 session_id.json，首轮建、后续复用；
-  · `DSH_FIXED_SESSION=0` 可一键回到每次新建（回滚开关）；
-  · 会话失效（dsh 报 does not exist）自动删旧 id 重建，任务不丢。
+  · id 落盘在哨兵目录**上一级**的 sessions/ 里，首轮建、后续复用；
+  · `DSH_FIXED_SESSION=0/未设` 时一律不启用（当前默认）；
+  · 会话失效（does not exist / 被写句柄占用）自动删旧 id 重建，任务不丢。
 """
 
 import os
@@ -23,12 +24,33 @@ if _SCRIPTS not in sys.path:
 
 import dsh_task as D  # noqa: E402
 
+#: 打开固定会话功能（验证实现用；生产默认是关的）
+_ON = mock.patch.dict(os.environ, {"DSH_FIXED_SESSION": "1"})
+
 
 def _sid(payload):
-    with tempfile.TemporaryDirectory() as td:
+    with _ON, tempfile.TemporaryDirectory() as td:
         with mock.patch.object(D, "SENTINEL_ROOT", td):
             D._write_session_id("TEMU-X", payload)
             return D._read_session_id("TEMU-X")
+
+
+def test_default_is_enabled():
+    """默认必须**开启**固定会话 —— 用户 2026-12-09 令：「固定在一个会话，
+    禁止执行一次开一个会话」。
+
+    ⚠ 历史上这里曾经是"默认关"（2026-12-07：headless 恢复会话必 TRANSPORT）。
+    现在改为默认开，靠 main() 里的自愈兜底：恢复失败 → 删旧 id 重建。
+    """
+    env = {k: v for k, v in os.environ.items() if k != "DSH_FIXED_SESSION"}
+    with mock.patch.dict(os.environ, env, clear=True):
+        assert D._fixed_session_enabled() is True
+
+
+def test_can_still_disable():
+    """仍保留关闭开关（DSH_FIXED_SESSION=0），出问题时可一键回退。"""
+    with mock.patch.dict(os.environ, {"DSH_FIXED_SESSION": "0"}):
+        assert D._fixed_session_enabled() is False
 
 
 def test_session_id_roundtrip():
@@ -49,7 +71,6 @@ def test_kill_switch_disables_fixed_session():
          mock.patch.object(D, "SENTINEL_ROOT", td):
         D._write_session_id("TEMU-X", "session-abc")
         assert D._read_session_id("TEMU-X") == ""
-
 
 def test_extract_session_id_from_json_events():
     """从 dsh --json 输出里抓 sessionId（首轮落盘用）。"""

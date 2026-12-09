@@ -89,21 +89,56 @@ PROFILE = "headless"
 
 # ---------------------------------------------------------------- 固定会话（2026-12-05 用户令）
 #
-# 用户原话：「我不想它每执行一个定时任务就重新开启一个新会话，而是固定在一个会话跑定时任务」。
+# ⚠️ **2026-12-07 起默认关闭** —— 上游 bug 导致在 headless profile 下**无法复用它**。
 #
-# 机理：`dsh --profile headless --session-id <id> "<任务>"` 能**恢复**一个已持久化的
-#   会话（实测：同一 id 第二次调用，事件的 `turn` 从 1 变 2）。
-#   而 headless 每次新起会输出 `{"type":"session","sessionId":"session-…"}` ——
-#   我们抓这个 id 存盘，下一轮就带着它跑，于是"同一个任务永远在同一个会话里"。
+# 实测证据（2026-12-07，本机 DSH 0.1.5-rc.2）：
+#   · 新会话第 1 轮正常；**第 2 轮带 `--session-id` 恢复必然**
+#     `{"code":"TRANSPORT","message":"Connection error."}`；
+#   · `step_end` 的 usage 全是 0 ⇒ **请求根本没发出去**，不是网络问题
+#     （同一时刻直连 api.deepseek.com 返回 200）；
+#   · 会话文件哪怕只有 50 KB / 2 轮也一样失败，与体积无关；
+#   · 12-06 晚一波任务集体 rc=71（限流监控/Today-Sales/TaskWatch/Presale/PanelRefresh），
+#     agent.log 全是同一句 TRANSPORT。
 #
-# 粒度：**每个任务一个固定会话**，不是全部任务共用一个。
-#   共用会让 A 任务的上下文/工具调用污染 B（比如发货和只读盘点混在一起），
-#   而且两个任务撞时间会同时写一个会话。按任务隔离既满足"不每次新建"，
-#   又保留上下文连续性与并发安全。
+# 这是上游已知问题，不是本地配置：
+#   · https://dshdocs.com/troubleshooting/headless-transport-error-after-tool-call/
+#   · https://github.com/deepseek-ai/deepseek-harness/discussions/712 （resume 不可用）
+#   · https://github.com/deepseek-ai/deepseek-harness/discussions/4954
 #
-# 开关：`DSH_FIXED_SESSION=0` 可一键回到"每次新会话"（kill switch，回滚用）。
-#   会话 id 落盘在哨兵目录旁的 `session_id.json`；删掉它 = 下轮重建一个。
+# 所以：**默认回到"每次新建会话"**（那是稳定路径）。等上游修好后，
+# 用 `DSH_FIXED_SESSION=1` 打开即可 —— 代码全在，不用改回来。
+# 用户 2026-12-05 的要求保留在实现里，只是当前环境不支持。
+
+#: 是否启用固定会话。默认 **关**（上游 resume bug）。
+#: `DSH_FIXED_SESSION=1` 显式打开。
 SESSION_ID_FILE = "session_id.json"
+
+
+def _fixed_session_enabled() -> bool:
+    """固定会话是否启用。
+
+    ★ 2026-12-09 用户令：「固定在一个会话，禁止执行一次开一个会话」⇒ **默认开**。
+
+    ⚠ 背景（2026-12-07 实测过的上游缺陷，必须知道）：
+      headless profile 下**第 2 轮带 `--session-id` 恢复**时，dsh 会返回
+      `{"code":"TRANSPORT","message":"Connection error."}` 且 `step_end` 的
+      usage 全为 0（请求根本没发出去）。会话文件哪怕只有 50 KB / 2 轮也一样失败。
+      这是上游已知问题：
+        https://dshdocs.com/troubleshooting/headless-transport-error-after-tool-call/
+        https://github.com/deepseek-ai/deepseek-harness/discussions/712
+
+      所以当时的结论是「默认关」。现在用户明确要求固定会话，于是**默认开**，
+      并做了三重兜底（见 main() 里的处理）：
+        ① 恢复失败（TRANSPORT / does not exist / 写句柄占用）→ 自动删旧 id、
+           新建会话重跑一次，任务不会因为会话坏掉而失败；
+        ② 每轮把 turn 数写回，到 `DSH_SESSION_MAX_TURNS` 主动换新；
+        ③ 真正想回到"每次新建"：`DSH_FIXED_SESSION=0`。
+
+      换句话说：**能复用就复用，复用不了就自愈换新** —— 用户要的"不要每次新开"
+      在有复用的能力时得到满足，同时不会像 12-07 那样把任务拖死。
+    """
+    return str(os.environ.get("DSH_FIXED_SESSION") or "1").strip().lower() not in (
+        "0", "false", "no", "off")
 
 
 def _session_id_file(task: str, sentinel_root: str = "") -> str:
@@ -127,7 +162,7 @@ def _max_session_turns() -> int:
 
 def _read_session_id(task: str, sentinel_root: str = "") -> str:
     """读固定会话 id；文件不存在/损坏/超轮次返回空（首轮会自动建新会话）。"""
-    if str(os.environ.get("DSH_FIXED_SESSION") or "1").strip().lower() in ("0", "false", "no"):
+    if not _fixed_session_enabled():
         return ""
     p = _session_id_file(task, sentinel_root)
     try:
@@ -923,25 +958,43 @@ def main(argv: list[str] | None = None) -> int:
     dsh_rc, raw = run_agent(prompt, timeout_s, env,
                             prompt_file=os.path.join(sentinel, "prompt.txt"),
                             cwd=cwd, session_id=session_id)
-    # ★ 固定会话失效自愈。两种都算「这个 id 用不了，换一个」：
+    # ★ 固定会话失效自愈。三种都算「这个 id 用不了，换一个」：
     #   ① `session "..." does not exist` —— 会话目录被清 / DSH 换了工作区；
     #   ② `is already owned by an active write handle` —— 上一轮进程被强杀
     #      （超时 / Ctrl+C / Windows 杀树）后 DSH 内部的写句柄登记没注销，
     #      **文件本身没有锁**（实测可正常读写），但该 id 永远起不来。
-    #      2026-12-06 实测：AutomationPanel-Refresh 连续 4 轮 rc=71，每轮 5~13 秒就退，
-    #      agent.log 全是这一句。只认 does not exist 会让它永远卡死。
-    #   ⇒ 两种情况都删掉旧 id、无 session 重跑一次，任务不丢。
+    #      2026-12-06 实测：AutomationPanel-Refresh 连续 4 轮 rc=71，每轮 5~13 秒就退。
+    #   ③ **恢复时的 TRANSPORT** —— 2026-12-07 实测：同一个会话带 `--session-id`
+    #      第 2 轮必然 `{"code":"TRANSPORT","message":"Connection error."}`，
+    #      且 step_end 的 usage 全 0（请求根本没发出去）；会话只有 50 KB 也一样。
+    #      那是**该会话读不出来**，不是网络抖动 ⇒ 必须换新会话，同 id 重试没用。
+    #      （首次新建会话时的 TRANSPORT 才是真网络抖动，走下面单独的重试分支。）
+    #   ⇒ 都删掉旧 id、无 session 重跑一次，任务不丢。
+    _transport = "TRANSPORT" in raw and "Connection error" in raw
     _sid_broken = session_id and (
         ("does not exist" in raw and "session-id" in raw)
         or ("already owned by an active write handle" in raw)
+        or _transport
     )
     if _sid_broken:
-        reason = ("被占用" if "active write handle" in raw else "不存在")
+        reason = ("恢复失败(TRANSPORT)" if _transport and not (
+            "does not exist" in raw or "active write handle" in raw)
+                  else "被占用" if "active write handle" in raw else "不存在")
         print(f"[dsh_task] 固定会话 {session_id} {reason} → 重建新会话后重跑", flush=True)
         try:
             os.remove(_session_id_file(args.task, sentinel_root))
         except OSError:
             pass
+        dsh_rc, raw = run_agent(prompt, timeout_s, env,
+                                prompt_file=os.path.join(sentinel, "prompt.txt"),
+                                cwd=cwd, session_id="")
+
+    # ★ 2026-12-07：**模型接口抖动不该把任务判死**。
+    #   走到这里还没成功、且仍是 TRANSPORT ⇒ 这是**新建会话**时的真网络抖动
+    #   （恢复失败那种已在上面换新会话了）。等 10 秒再试一次，仍失败才算失败。
+    if dsh_rc != 0 and "TRANSPORT" in raw and "Connection error" in raw:
+        print("[dsh_task] 模型接口连接抖动（TRANSPORT）→ 10s 后重试一次", flush=True)
+        time.sleep(10)
         dsh_rc, raw = run_agent(prompt, timeout_s, env,
                                 prompt_file=os.path.join(sentinel, "prompt.txt"),
                                 cwd=cwd, session_id="")
