@@ -159,6 +159,8 @@ def main() -> int:
     ap.add_argument("--skip-fetch", action="store_true", help="跳过抓取，只用现有数据重建")
     ap.add_argument("--no-heal", action="store_true",
                     help="抓取失败时不做自愈（默认会清卡死页并重试一次）")
+    ap.add_argument("--no-reauth", action="store_true",
+                    help="抓取失败时不做自动重新授权（默认会跑 run_temu_auth --domain both）")
     a = ap.parse_args()
 
     stores = list(WINDOW) if a.all else ([a.store] if a.store else list(WINDOW))
@@ -192,6 +194,19 @@ def main() -> int:
                 if n:
                     print("  [自愈] 重试回读 %s" % st, flush=True)
                     rc = run([PY, str(G / "fetch_live_oneshot.py"), str(port), CANON[st]])
+            # ★ 2026-12-09 用户：「跑」—— 加自动重新授权。
+            #   自愈只能救「页面卡死」；登录态过期（Invalid Login State，cookie 约一天过期）
+            #   必须重新走授权。run_temu_auth 无人值守可跑：0=成功，42=失败。
+            if rc != 0 and not a.no_reauth:
+                print("  [重授权] %s 仍失败 rc=%d → 跑 run_temu_auth --domain both" % (st, rc),
+                      flush=True)
+                rc2 = run([PY, str(ROOT / "scripts" / "power" / "run_temu_auth.py"),
+                           "--store", CANON[st], "--port", str(port), "--domain", "both"])
+                if rc2 == 0:
+                    print("  [重授权] 成功 → 再抓一次 %s" % st, flush=True)
+                    rc = run([PY, str(G / "fetch_live_oneshot.py"), str(port), CANON[st]])
+                else:
+                    print("  [重授权] 失败 rc=%d（需人工处理）" % rc2, flush=True)
             if rc == 0:
                 ok += 1
             else:

@@ -48,6 +48,16 @@ REM    0  every store read OK and the panel was rebuilt
 REM    1  panel rebuilt but at least one store read failed (stale for
 REM       that store; the panel shows it via live.staleHours)
 REM    2  nothing could be read (all three stores unreachable)
+REM
+REM  SELF-HEAL (added 2026-12-09 at user request):
+REM    if a store fails to read, the script first clears its hung
+REM    tabs and retries; if it still fails it re-runs the TEMU
+REM    authorization (run_temu_auth --domain both) and retries again.
+REM    That flow is inside presale_sync_readonly.py; no extra step
+REM    is needed here. Diagnose with _logs\presale-sync\sync.log
+REM    keywords: self-heal / reauth.
+REM  NOTE: authorization only clicks when the session is actually
+REM    expired (an already-valid session returns "no auth needed").
 "%PY%" -X utf8 "%PROJ%\scripts\goods\presale_sync_readonly.py" --all --publish >> "%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
 echo [END] %date% %time% exit=%RC% >> "%LOG%"
