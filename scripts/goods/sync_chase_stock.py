@@ -86,6 +86,11 @@ def linxing_rows() -> list[tuple]:
                    {"page": page, "pageSize": 200}).get("data") or {}
         recs = d.get("records") or []
         for r in recs:
+            # ⚠ 2026-12-10 用户明确：库存属性「次品」(stockType=1) 是待校验库存，
+            #   不算真实库存、没法发 —— 一律剔除，与 fetch_linxing_stock.py /
+            #   fetch_stock_track.py 同口径。否则催货表恒信库存会把次品算进去。
+            if str(r.get("stockType")) == "1":
+                continue
             raw = str(r.get("productName") or "").strip()
             if not raw:
                 continue
@@ -175,8 +180,17 @@ def batch(wid: int, payload_rows: list[dict]):
 
 def push(wid: int, csv_rows: list[list[str]], chunk: int = 400) -> None:
     cells = read_cells(wid, 3200)
-    data_cells = [c for c in cells if (c.get("originRow") or 0) > 0 and (c.get("cellText") or "").strip()]
-    old_max = max([c.get("originRow") for c in data_cells], default=0)
+    # ⚠ 2026-12-10：kdocs 返回字段从 originRow/originCol 改成了 rowFrom/colFrom。
+    #   之前用 originRow 读到的全是 None ⇒ old_max=0 ⇒ 清尾失灵，
+    #   PW 表尾部残留了十几行旧数据（688~704 行）。两个名字都兼容。
+    def row_of(c):
+        return c.get("rowFrom", c.get("originRow"))
+
+    def col_of(c):
+        return c.get("colFrom", c.get("originCol"))
+
+    data_cells = [c for c in cells if (row_of(c) or 0) > 0 and (c.get("cellText") or "").strip()]
+    old_max = max([row_of(c) for c in data_cells], default=0)
     print("  sheet=%s 现有数据到第 %d 行 → 写 %d 行" % (wid, old_max, len(csv_rows)))
 
     tail = [{"row": r, "barcode": "", "pname": "", "name": "", "avail": "", "transit": ""}
@@ -198,7 +212,7 @@ def push(wid: int, csv_rows: list[list[str]], chunk: int = 400) -> None:
               % (i + 2, i + 1 + len(payload[i:i + chunk]), d.get("code"), d.get("msg") or ""))
 
     after = read_cells(wid, len(csv_rows) + 3)
-    got = {(c.get("originRow"), c.get("originCol")): (c.get("cellText") or "") for c in after}
+    got = {(row_of(c), col_of(c)): (c.get("cellText") or "") for c in after}
     print("    回读 r2: %s" % [got.get((2, c), "")[:24] for c in range(5)])
     print("    回读 r%d: %s" % (len(csv_rows) + 1,
                                [got.get((len(csv_rows) + 1, c), "")[:24] for c in range(5)]))
