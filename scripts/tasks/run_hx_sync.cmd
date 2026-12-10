@@ -3,13 +3,17 @@ REM 2026-11-24: scheduled runs must never pop a Chrome window
 set "PW_UNATTENDED=1"
 set "PW_HEADED=0"
 REM ============================================================
-REM  TEMU inventory sync chain (BHY) -- runs at 06:30 / 12:30 / 18:30.
-REM  1) refresh linxing (LM739) + powerwarehouse stock
-REM  2) rebuild stock snapshot + pending presale list
-REM  3) update HENGXIN warehouse stock on TEMU (only with --apply)
-REM  4) verify against the ledger
-REM  Clearance / presale-open are NEVER executed here: they only
-REM  produce a list that a human must review first.
+REM  TEMU inventory READ-ONLY sync -- 06:30 / 12:30 / 18:30.
+REM
+REM  !! 2026-12-10: THIS TASK MUST NEVER WRITE STOCK !!
+REM  It used to run run_hx_stock.py --all --apply, which wrote all
+REM  three stores (BHY/BEL/KLS) every run. That violated the user's
+REM  rule (only read stock + publish the presale panel; the user
+REM  changes stock / opens presale / clears by themselves).
+REM  Even though this task is Disabled, auto-repair re-enabled and
+REM  ran it on 2026-12-10 06:30 -> stock was written. So the entry
+REM  itself is now made read-only as a hard guarantee:
+REM    call the read-only panel sync (no --apply anywhere).
 REM  Log: _logs\hx-sync\sync.log
 REM  NOTE: ASCII only (cmd.exe reads this file with the local codepage).
 REM ============================================================
@@ -27,12 +31,10 @@ if not exist "%PROJ%\_logs\hx-sync" mkdir "%PROJ%\_logs\hx-sync"
 
 echo [START] %date% %time% >> "%LOG%"
 pushd "%PROJ%"
-REM 2026-11-23: switched to the API pipeline (run_hx_stock.py).
-REM   old chain (run_hx_sync.py -> apply_hx_dialog.py) clicked the stock dialog in the browser
-REM   and silently failed a lot; the new one writes via TEMU's stock API and reads back.
-REM   NOTE: needs a valid Anti-Content header per store (_logs/edit_headers_<mallid>.json).
-REM   env stage prints whether the header is present; missing header is reported, not fatal.
-"%PY%" "%PROJ%\scripts\goods\run_hx_stock.py" --all --apply >> "%LOG%" 2>&1
+REM 2026-12-10: READ-ONLY. No --apply. No api_hx_ca3. No api_presale.
+REM Reuse the same read-only sync used by TEMU-Presale-Panel-Sync:
+REM it only reads the three stores and publishes the panel.
+"%PY%" "%PROJ%\scripts\goods\presale_sync_readonly.py" --all --publish >> "%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
 popd
 echo [END] %date% %time% exit=%RC% >> "%LOG%"
