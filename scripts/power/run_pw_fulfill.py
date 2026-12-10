@@ -650,6 +650,19 @@ def step_fail_fix(ctx: dict, log=print) -> dict:
             log("   ⚠ 接口版修失败单异常（%s）→ 回落页面版" % str(ex)[:100])
 
     import pw_fail_fix as FF  # noqa: PLC0415
+    # ★★ 2026-12-10 根因修复（真机 BSGL：整步 fail_fix 恒「查询没刷新出结果」）：
+    #   `pw_fail_fix` 的 `_open_split`/`apply_one`/`place` 都用**模块级** `STORE_SHOP_ID`
+    #   去 `do_query(shop_id=...)`，而它原本只在 `pw_fail_fix.main()` 里按 `--store` 赋值。
+    #   整链走的是本函数（不是 pw_fail_fix 的 main）⇒ 这里永远是默认的 BEL ID ⇒
+    #   SHEIN 店 / KLS 的单在 BEL 店铺下查永远 0 行，重试多少次都没用。
+    #   ⇒ 本函数内一律按当前店重设，且缺映射直接报错（不许静默套 BEL）。
+    import pw_hwc_flow as _FL  # noqa: PLC0415
+    _sid = _FL.SHOP_IDS.get(str(ctx.get("store") or "").upper())
+    if not _sid:
+        log("   ⚠ 店铺 %s 没有帕沃尔店铺 ID → 不能修失败单（先补 pw_hwc_flow.SHOP_IDS）"
+            % ctx.get("store"))
+        return {"fail_fix": 0, "why": "no-shop-id"}
+    FF.STORE_SHOP_ID = _sid
     plan = ctx.get("fail_plan")
     if not plan:
         rnd = int((ctx.get("params") or {}).get("round") or 1)

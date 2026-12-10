@@ -247,6 +247,10 @@ def scan(pos: list, start: str, end: str, log=print) -> list:
 #: 本店在帕沃尔里的店铺 ID（BEL / BHY 不同；由 `--store` 决定，见 main）
 STORE_SHOP_ID = "634418227477419"
 
+#: 复用同一个 `S.PW()` 会话（`fix_one_sku` 要用它调选品器拿三件套）。
+#: 每次新建会重新登录，白耗几秒，所以模块级缓存一份。
+_PW_SESSION: dict = {}
+
 
 def _open_split(pos: list, tag: str, log=print) -> "object":
     """把这批单号**直接查进页面**（文本框逐行输入 + 点查询），返回可操作的页面对象。
@@ -265,6 +269,13 @@ def _open_split(pos: list, tag: str, log=print) -> "object":
         raise RuntimeError("帕沃尔浏览器起不来（端口 %d）" % port)
     if not pw_browser.ensure_logged_in(pg):
         raise RuntimeError("帕沃尔实例登录失效，且自动登录失败")
+    # ★★ 2026-12-10 修（真机：BSGL fail_fix 每次首查都 0 行，手动跑却成功）：
+    #   冷启动 Chrome 后立刻查询，页面列表还没初始化 ⇒ listCallback 回来了
+    #   但 `record_count=0`（实况 {"rows":0,"cb":1,"cnt":"0"}），do_query 重试 3 次
+    #   全是同一个瞬时状态，整步判死。手动跑能成是因为页面已经是热的。
+    #   ⇒ 查询前先 ensure_page 并等列表就绪，给冷启动留出时间。
+    FL.ensure_page(pg)
+    time.sleep(float(os.environ.get("PW_WARM_S", "3")))
     rows = FL.do_query(pg, list(pos), shop_id=STORE_SHOP_ID, wait=40)
     FL.arm(pg)
     log("   页面就绪：%d 行（本批 %d 单）" % (len(rows), len(pos)))
@@ -274,7 +285,13 @@ def _open_split(pos: list, tag: str, log=print) -> "object":
 def apply_one(pg, item: dict, commit: bool, log=print) -> dict:
     """执行一单：跨仓先改仓（回读校验）→ 改 Fnsku（回读校验）。**不在这一步下单**。"""
     import pw_hwc_flow as FL  # noqa: PLC0415
-    FL.arm(pg)
+    # ★ 2026-12-10：上一单的 `fix_one_sku` 会把页面留在编辑页，处理下一单前先回列表页，
+    #   否则后续的 do_query / 勾选都落在错误的页面上（真机 BSGL 就是因此 0 行）。
+    try:
+        FL.ensure_page(pg)
+        FL.arm(pg)
+    except Exception:  # noqa: BLE001
+        pass
     r = {"po": item["po"], "plan": item["plan"], "ok": False, "steps": [], "why": ""}
 
     # ★ 2026-12-09 用户令「继续重新下单」：RETRY = 当前 Fnsku 有货，不改仓、不改 SKU，
@@ -327,8 +344,19 @@ def apply_one(pg, item: dict, commit: bool, log=print) -> dict:
                 return r
             r["steps"].append({"setwh": info, "readback_wh": wh, "ok": True})
 
-    fx = FL.fix_one_sku(pg, str(item.get("id") or item["po"]), item["fnsku"])
-    r["steps"].append({"fix_sku": {"old": fx.get("old"), "new": fx.get("new") or item["fnsku"]},
+    # ★★ 2026-12-10：必须传 pw 进去，`fix_one_sku` 才能拿到选品器三件套
+    #   （huan_id / ck_sku / pname）成套替换。不传就只能改 ck_sku 文本，
+    #   服务端按 huan_id 认货 ⇒ 订单实际没换，重下仍报旧 Fnsku 库存不足。
+    try:
+        _pw = S.PW()
+        _pw.login()
+        _PW_SESSION.update({"pw": _pw})
+    except Exception:  # noqa: BLE001
+        pass
+    fx = FL.fix_one_sku(pg, str(item.get("id") or item["po"]), item["fnsku"],
+                        pw=_PW_SESSION.get("pw"))
+    r["steps"].append({"fix_sku": {"old": fx.get("old"), "new": fx.get("new") or item["fnsku"],
+                                   "three": fx.get("three")},
                        "ok": bool(fx.get("ok"))})
     r["ok"] = bool(fx.get("ok")) and all(s.get("ok") for s in r["steps"])
     if not r["ok"]:
@@ -341,7 +369,18 @@ def place(pg, pos: list, commit: bool, log=print) -> dict:
     import pw_hwc_flow as FL  # noqa: PLC0415
     if not pos:
         return {"place": "none"}
-    rows = FL.do_query(pg, pos, wait=40)
+    # ★★ 2026-12-10 根因修复（真机 BSGL `GSU1AP204001B6A`：换完 SKU 后 place 恒 0 行）：
+    #   ① 页面可能停在 `edit_order` 编辑页 ⇒ 先 ensure_page 回列表；
+    #   ② **必须传 shop_id**！原来这里 `do_query(pg, pos, wait=40)` 漏了它，
+    #      `do_query` 就用默认 `SHOP_ID`（BEL 的 634418227477419）去筛 ——
+    #      SHEIN 店（BS/BD/BAN/BE）的单在 BEL 店铺下查永远 0 行，
+    #      实况恒为 {"rows":0,"cb":1,"cnt":"0"}，重试几次都没用。
+    try:
+        FL.ensure_page(pg)
+        FL.arm(pg)
+    except Exception:  # noqa: BLE001
+        pass
+    rows = FL.do_query(pg, pos, shop_id=STORE_SHOP_ID, wait=40)
     want = set(pos)
     got = [x for x in rows if str(x.get("po")) in want]
     if len(got) < len(pos):
@@ -354,7 +393,8 @@ def place(pg, pos: list, commit: bool, log=print) -> dict:
     FL.click_xiadan(pg)
     st = FL.wait_xiadan(pg, n)
     FL.arm(pg)
-    rows2 = FL.do_query(pg, pos, wait=40)
+    # ★ 回读同样必须带 shop_id（漏了会按 BEL 筛，SHEIN 店永远读不到）
+    rows2 = FL.do_query(pg, pos, shop_id=STORE_SHOP_ID, wait=40)
     after = Counter(str(x.get("status")) for x in rows2)
     ok_po = [str(x.get("po")) for x in rows2 if str(x.get("status")) == "已下单"]
     return {"place": "ok", "checked": n, "wait": st, "after": dict(after), "ok_po": ok_po}
@@ -382,7 +422,16 @@ def main() -> int:
 
     global STORE_SHOP_ID
     import pw_hwc_flow as _F  # noqa: PLC0415
-    STORE_SHOP_ID = _F.SHOP_IDS.get((a.store or "").upper(), _F.SHOP_IDS.get("BEL"))
+    # ★★ 2026-12-10 修：**不许静默回落到 BEL**。以前查不到就套 BEL 的店铺 ID，
+    #   于是 SHEIN 店（BS/BD/BAN/BE）/ KLS 的单永远「查询没刷新出结果」，
+    #   重试再多也没用（真机 BSGL fail_fix 连续 3 次 0 行）。现在缺 ID 直接报错停。
+    _sid = _F.SHOP_IDS.get((a.store or "").upper())
+    if not _sid:
+        print("[FAIL] 店铺 %s 没有帕沃尔店铺 ID（见 pw_hwc_flow.SHOP_IDS / "
+              "pw_update_orders.SHOPS）→ 不能查单，先补映射" % a.store,
+              file=sys.stderr)
+        return 2
+    STORE_SHOP_ID = _sid
 
     if not os.path.exists(a.split):
         print("[FAIL] 找不到拆分结果 %s" % a.split, file=sys.stderr)

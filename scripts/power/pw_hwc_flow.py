@@ -87,7 +87,21 @@ def platform_of_store(store: str) -> str:
 #: 店铺 ID（帕沃尔里的「店铺ID」）。★ 2026-11-07 真机：这里曾写死 BHY 的
 #: `634418228526171`，于是 **BEL 的 P2 单在 BHY 店铺下查永远是 0 行**
 #: （查询「成功」但列表 0 条，看着像页面坏了）。改为按店传：BEL=…77419 / BHY=…26171。
-SHOP_IDS = {"BEL": "634418227477419", "BHY": "634418228526171"}
+#:
+#: ★★ 2026-12-10 修（真机：BSGL 的 `pw_fail_fix` 连续 3 次「查询没刷新出结果」）：
+#:   原来只有 BEL/BHY 两家，SHEIN 店（BS/BD/BAN/BE）和 KLS **不在表里**，
+#:   `pw_fail_fix` 用 `SHOP_IDS.get(store, SHOP_IDS["BEL"])` 静默回落成 BEL 的 ID
+#:   ⇒ 拿 BEL 的店铺去筛 BS 的单，必然 0 行、重试多少次都没用。
+#:   ID 与 `pw_update_orders.SHOPS`（真机 dump 读回来的）保持一致，两处别再漂移。
+SHOP_IDS = {
+    "BEL": "634418227477419",
+    "BHY": "634418228526171",
+    "BE": "1640478289",
+    "BD": "5965848967",
+    "BAN": "1205650698",
+    "BS": "8540141066",
+    "KinglamanSport": "634418220469472",
+}
 SHOP_ID = SHOP_IDS["BEL"]
 
 
@@ -316,7 +330,18 @@ def _do_query_batch(pg: CdpPage, pos: list, shop_id: str = SHOP_ID, wait: float 
             print("[WARN] 第 %d/%d 次查询没拿到本批（%s）→ 重贴单号再查"
                   % (i + 1, n, last.replace("\n", " ")[:160]), flush=True)
             if i + 1 < n:
-                time.sleep(2.0)
+                # ★★ 2026-12-10 修（真机 BSGL：冷启动后首查恒 0 行，3 次重试全撞同一状态）：
+                #   原来固定 sleep 2s，冷启动的页面列表还没初始化，2s 根本不够 ⇒ 三次全空转。
+                #   现在：等待时间递增；若实况是「cnt=0」（页面说没有这批单，通常=列表未就绪），
+                #   先 ensure_page + 重载一次，再重贴单号。
+                gap = min(2.0 * (i + 1), 8.0)
+                if "cnt\":\"0\"}" in last.replace(" ", "") or "cnt\": \"0\"" in last:
+                    try:
+                        ensure_page(pg)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    gap = max(gap, 5.0)
+                time.sleep(gap)
                 arm(pg)
     raise SystemExit(last or "[FATAL] 查询没刷新出结果")
 
@@ -765,12 +790,37 @@ def wait_xiadan(pg: CdpPage, n_expect: int, timeout: float = 1800.0,
     return {"timeout": True}
 
 
-def fix_one_sku(pg: CdpPage, oid: str, new_sku: str) -> dict:
-    """在订单编辑页把 ck_sku[] 覆盖成新 Fnsku，提交并回读。
+def fix_one_sku(pg: CdpPage, oid: str, new_sku: str, pw=None) -> dict:
+    """在订单编辑页把产品行换成目标 Fnsku（**三件套成套替换**），提交并回读。
 
-    真机坑（用户反复强调）：sku 框必须 **JS focus() + select() 再 insertText**，
-    单纯点击焦点不会落进去，页面还会假报"成功"但值没变 ⇒ 提交后必须回读。
+    ★★ 2026-12-10 根因修复（真机 BSGL `GSU1AP204001B6A`）：
+      原实现只往 `ck_sku[]` 里写 Fnsku 文本，回读也是 ok 的，但**订单实际没换货**：
+      编辑页每行产品是「三件套」，服务端按 `huan_id[]`（产品主键）认货：
+          <input type="hidden" name="huan_id[]" value="3436329">
+          <input name="ck_sku[]"  value="BS-103901-5SetC-XXL">   ← 平台SKU
+          <input name="pname[]"   value="">
+      只改 ck_sku 不改 huan_id ⇒ 提交后仍是旧产品，于是「换完 SKU 重新下单」
+      依旧报 `sku:旧Fnsku库存不足发货`，看起来像"只换了仓没换款号"。
+      ⇒ 现在：能拿到选品器数据（pid/pname）就**三件套一起写**；
+        拿不到（没传 pw）退回只改 ck_sku 的老行为，并在返回值里标明 `three=False`，
+        让调用方能看出"这次没成套换"，不要当成真换成功。
+
+    `new_sku` 是目标 **Fnsku**（如 `H725754583`）。三件套里：
+        huan_id[] ← 选品器 pid
+        ck_sku[]  ← 平台SKU（选品器给的 ck_sku；拿不到就写 Fnsku）
+        pname[]   ← 产品名（选品器 pname）
+
+    ⚠ 真机坑（用户反复强调）：sku 框必须 **JS focus() + select() 再 insertText**，
+      单纯点击焦点不会落进去，页面还会假报"成功"但值没变 ⇒ 提交后必须回读。
     """
+    # 先拿选品器三件套（拿不到就退化）
+    pick = {}
+    if pw is not None:
+        try:
+            import pw_fix_by_fnsku as _FX  # noqa: PLC0415
+            pick = _FX.picker_lookup(pw, new_sku) or {}
+        except Exception:  # noqa: BLE001
+            pick = {}
     pg.goto("https://www.powerwarehouse.net/hwc_shop.php?act=edit_order&id=%s" % oid)
     time.sleep(5)
     arm(pg)
@@ -779,36 +829,70 @@ def fix_one_sku(pg: CdpPage, oid: str, new_sku: str) -> dict:
       if (!e) return JSON.stringify({err: 'no sku input'});
       e.scrollIntoView({block: 'center'});
       e.focus(); e.select();
+      const h = document.querySelector('input[name="huan_id[]"]');
       return JSON.stringify({old: e.value, focused: document.activeElement === e,
+                             old_huan: h ? h.value : '',
                              rows: document.querySelectorAll('input[name="ck_sku[]"]').length});
     }""") or "{}")
     if prep.get("err"):
         return {"ok": False, "why": prep["err"]}
-    cdp = pg.cdp_session()
-    cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "a", "code": "KeyA",
-                                        "windowsVirtualKeyCode": 65,
-                                        "nativeVirtualKeyCode": 65, "modifiers": 2})
-    cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "a", "code": "KeyA",
-                                        "windowsVirtualKeyCode": 65,
-                                        "nativeVirtualKeyCode": 65, "modifiers": 2})
-    cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Backspace",
-                                        "code": "Backspace", "windowsVirtualKeyCode": 8,
-                                        "nativeVirtualKeyCode": 8})
-    cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Backspace",
-                                        "code": "Backspace", "windowsVirtualKeyCode": 8,
-                                        "nativeVirtualKeyCode": 8})
-    time.sleep(0.2)
-    pg.evaluate("() => { const e = document.querySelector('input[name=\"ck_sku[]\"]');"
-                " e.focus(); e.select(); return 1; }")
-    cdp.send("Input.insertText", {"text": new_sku})
-    time.sleep(0.6)
-    filled = pg.evaluate("() => (document.querySelector('input[name=\"ck_sku[]\"]')||{}).value")
-    if (filled or "").strip() != new_sku:
-        return {"ok": False, "why": "写入失败：回读=%r 期望=%r" % (filled, new_sku),
-                "old": prep.get("old")}
+
+    # ★ 三件套成套写（huan_id / ck_sku / pname）—— 用原生 setter + 事件，绕过只读框架
+    three = bool(pick.get("pid"))
+    if three:
+        want_sku = str(pick.get("ck_sku") or new_sku)
+        js = r"""() => {
+          const setV = (el, v) => {
+            const d = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+            d.set.call(el, v);
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+            el.dispatchEvent(new Event('change', {bubbles: true}));
+          };
+          const sku = document.querySelector('input[name="ck_sku[]"]');
+          const huan = document.querySelector('input[name="huan_id[]"]');
+          const pnm = document.querySelector('input[name="pname[]"]');
+          if (!sku) return JSON.stringify({err: 'no sku input'});
+          setV(sku, %(sku)s);
+          if (huan) setV(huan, %(pid)s);
+          if (pnm) setV(pnm, %(pname)s);
+          return JSON.stringify({sku: sku.value, huan: huan ? huan.value : '',
+                                 pname: pnm ? pnm.value : ''});
+        }""" % {"sku": json.dumps(want_sku), "pid": json.dumps(str(pick.get("pid") or "")),
+                "pname": json.dumps(str(pick.get("pname") or ""))}
+        got = json.loads(pg.evaluate(js) or "{}")
+        if got.get("err") or str(got.get("sku") or "").strip() != want_sku:
+            return {"ok": False, "why": "三件套写入失败：%s" % (got,), "old": prep.get("old")}
+        if str(got.get("huan") or "") != str(pick.get("pid") or ""):
+            return {"ok": False, "why": "huan_id 写入失败：回读=%r 期望=%r"
+                    % (got.get("huan"), pick.get("pid")), "old": prep.get("old")}
+        filled = got.get("sku")
+    else:
+        cdp = pg.cdp_session()
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "a", "code": "KeyA",
+                                            "windowsVirtualKeyCode": 65,
+                                            "nativeVirtualKeyCode": 65, "modifiers": 2})
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "a", "code": "KeyA",
+                                            "windowsVirtualKeyCode": 65,
+                                            "nativeVirtualKeyCode": 65, "modifiers": 2})
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Backspace",
+                                            "code": "Backspace", "windowsVirtualKeyCode": 8,
+                                            "nativeVirtualKeyCode": 8})
+        cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Backspace",
+                                            "code": "Backspace", "windowsVirtualKeyCode": 8,
+                                            "nativeVirtualKeyCode": 8})
+        time.sleep(0.2)
+        pg.evaluate("() => { const e = document.querySelector('input[name=\"ck_sku[]\"]');"
+                    " e.focus(); e.select(); return 1; }")
+        cdp.send("Input.insertText", {"text": new_sku})
+        time.sleep(0.6)
+        filled = pg.evaluate("() => (document.querySelector('input[name=\"ck_sku[]\"]')||{}).value")
+        if (filled or "").strip() != new_sku:
+            return {"ok": False, "why": "写入失败：回读=%r 期望=%r" % (filled, new_sku),
+                    "old": prep.get("old")}
     open(os.path.join(PEEK, "fix_%s_filled.png" % oid), "wb").write(pg.screenshot())
     if not COMMIT:
-        return {"ok": True, "dry": True, "old": prep.get("old"), "new": filled}
+        return {"ok": True, "dry": True, "old": prep.get("old"), "new": filled,
+                "three": three, "huan": prep.get("old_huan")}
 
     # 提交（tijiao()）
     b = json.loads(pg.evaluate(r"""() => {
@@ -833,7 +917,7 @@ def fix_one_sku(pg: CdpPage, oid: str, new_sku: str) -> dict:
     if "edit_order" in (now or ""):
         back = pg.evaluate("() => (document.querySelector('input[name=\"ck_sku[]\"]')||{}).value")
     return {"ok": (back or "").strip() == new_sku, "old": prep.get("old"),
-            "new": back, "msg": txt[:120], "url": (now or "")[:80]}
+            "new": back, "msg": txt[:120], "url": (now or "")[:80], "three": three}
 
 
 COMMIT = False
