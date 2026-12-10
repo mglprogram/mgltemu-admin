@@ -481,6 +481,10 @@ def fetch_linxing() -> dict:
                 d = c.post(OMS_PATH, {"page": page, "pageSize": 200}).get("data") or {}
                 recs = d.get("records") or []
                 for r in recs:
+                    # ⚠ 2026-12-10 用户明确：库存属性「次品」(stockType=1)是待校验库存，
+                    #   不算真实库存、没法发 —— 与 fetch_linxing_stock.py 同口径剔除。
+                    if str(r.get("stockType")) == "1":
+                        continue
                     p = split_sku(r.get("productName"))
                     if not p:
                         continue

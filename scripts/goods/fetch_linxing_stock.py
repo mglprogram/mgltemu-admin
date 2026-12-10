@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -228,6 +229,12 @@ def fetch_one(client, tag: str, label: str, short: str) -> list[dict]:
         d = client.post(OMS_PATH, {"page": page, "pageSize": PAGE_SIZE}).get("data") or {}
         recs = d.get("records") or []
         for r in recs:
+            # ⚠ 2026-12-10 用户明确：库存属性「次品」（stockType=1）是待校验库存，
+            #   不算真实库存、没法发 —— 一律剔除，不计入总库存/可用/在途。
+            #   实测 D14450QNNWE 同 SKU 有正品(stockType=0)与次品(=1)两行，
+            #   次品那 125 件之前被算进可用，属虚高。
+            if str(r.get("stockType")) == "1":
+                continue
             name = str(r.get("productName") or "").strip()
             p = split_sku(name)
             dtl = r.get("productStockDtl") or {}
@@ -409,8 +416,17 @@ def main(argv=None) -> int:
 
     try:
         OUT.parent.mkdir(parents=True, exist_ok=True)
-        OUT.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
-                       encoding="utf-8")
+        # ★ 2026-12-03 修（真机：BAN/BE 当天拆仓整店停链）：
+        #   七店并行时每家 refresh_stock 都在写这同一个文件，`write_text` 是
+        #   「先截断再写」，别的店的 `split` 正好在这个窗口里读 ⇒
+        #   `UnicodeDecodeError: 'utf-8' codec can't decode byte 0x8f in position 184480`
+        #   （读到的正是写了一半的 pw-stock.json），被判成「结构性问题」停链。
+        #   ⇒ 改成写临时文件 + os.replace（同盘原子替换）：读者要么读到旧全文、
+        #     要么读到新全文，永远读不到半个文件。
+        _tmp = OUT.with_name(OUT.name + ".tmp%d" % os.getpid())
+        _tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                        encoding="utf-8")
+        os.replace(_tmp, OUT)
     except Exception as e:  # noqa: BLE001
         print("[linxing] 落盘失败：%s" % str(e)[:200])
         return 4
