@@ -118,3 +118,35 @@ def test_cmd_omits_session_id_when_empty():
         D.run_agent("hi", 30, {}, session_id="")
 
     assert "--session-id" not in seen["cmd"]
+
+# ---------------------------------------------------------------------------
+# 2026-12-11 补的自愈缺口：复用会话「什么都没执行」时必须换新会话重跑
+# ---------------------------------------------------------------------------
+
+def test_resume_without_any_work_rebuilds_session():
+    """复用固定会话、但本轮**一条 attempts 都没有**（挂起/429）⇒ 换新会话重跑。
+
+    真机证据（_logs\\dsh-runner\\TEMU-Fulfill-Daily.log）：
+        12-10 turn=2 → rc=124 TIMEOUT after 10740s and nothing was executed
+        12-11 turn=3 → rc=71  tools=[] turn=error（恢复后立刻 429）
+    新会话（turn=1）从没出现这个现象：12-06 / 12-08 / 12-09 全成功。
+    这条钉住「用固定会话 + 没执行任何东西 + 还有时间」三个条件同时成立时，
+    必须删掉旧 id 并用 session_id="" 再跑一次，而不是直接把整天判死。
+    """
+    src = D.__dict__.get("main")
+    import inspect
+    code = inspect.getsource(src)
+    assert "什么都没执行" in code, "缺少「复用会话但没执行」的自愈分支"
+    assert "_no_work" in code
+    assert 'session_id=""' in code, "自愈时必须用空 session_id 重建"
+    assert "_left > 300" in code, "时间不够时不该起个头又超时"
+
+
+def test_heal_happens_before_timeout_verdict():
+    """自愈分支必须在 TIMEOUT 判定**之前** —— 否则先返回 124 就再没机会自愈。"""
+    import inspect
+    code = inspect.getsource(D.main)
+    i_heal = code.find("什么都没执行")
+    i_timeout = code.find("if dsh_rc == TIMEOUT:")
+    assert i_heal > 0 and i_timeout > 0
+    assert i_heal < i_timeout, "自愈必须在 TIMEOUT 分支之前"

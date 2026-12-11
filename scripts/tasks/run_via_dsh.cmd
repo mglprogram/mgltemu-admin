@@ -67,6 +67,19 @@ set "PW_UNATTENDED=1"
 set "PW_HEADED=0"
 set "no_proxy=*"
 
+REM ---- SESSION POLICY (2026-12-11) ----
+REM User 2026-12-09: "fix one session, do NOT open a new one per run" -> keep
+REM DSH_FIXED_SESSION at its default (1 = reuse the stored session id).
+REM Measured failure modes when RESUMING a fixed session, and the fix for each
+REM (all handled in scripts\dsh_task.py, see SESSION RECOVERY there):
+REM   12-07 turn=3 -> rc=71  TRANSPORT on resume      -> rebuild session, rerun
+REM   12-10 turn=2 -> rc=124 TIMEOUT, nothing executed -> (was NOT handled)
+REM   12-11 turn=3 -> rc=71  429 right after resume    -> (was NOT handled)
+REM Fresh sessions (turn=1) always worked: 12-06 / 12-08 / 12-09.
+REM So: keep the fixed session, but make resume failures self-heal instead of
+REM silently losing a whole day of shipping.
+if not defined DSH_FIXED_SESSION set "DSH_FIXED_SESSION=1"
+
 REM The headless profile cannot resolve ~/.dsh/.credentials.yaml refs by itself.
 REM dsh_task.py reads the key from there when it is not already in the env, so
 REM nothing is needed here. (Extracting it here would need nested quotes inside

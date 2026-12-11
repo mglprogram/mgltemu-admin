@@ -1043,6 +1043,44 @@ def main(argv: list[str] | None = None) -> int:
     vissue = verdict_problem(sentinel) if verdict is None else ""
     events = summarize_events(raw)
 
+    # ★★ 2026-12-11 补自愈缺口（真机：连续两天整链没发货）：
+    #   上面那三种覆盖的都是「dsh 直接报错」。真正吃掉整天的还有两种**静默**失败：
+    #     12-10 turn=2 → rc=124 TIMEOUT after 10740s and nothing was executed
+    #     12-11 turn=3 → rc=71  tools=[] turn=error（恢复后立刻 429）
+    #   共同特征：**复用**了固定会话，且本轮**一条 attempts 记录都没有**（等于没跑）。
+    #   新会话（turn=1）从没出现这个现象（12-06/08/09 全成功）。
+    #   ⇒ 判据：用的是固定会话 + 本轮没执行任何东西 + 还有时间 ⇒ 删 id、换新会话重跑。
+    #   这一步放在 TIMEOUT 判定**之前**，否则会先返回 124 就再也没机会自愈。
+    _no_work = not attempts
+    if session_id and _no_work and dsh_rc != 0:
+        _left = timeout_s - (time.time() - started)
+        if _left > 300:      # 至少给新会话 5 分钟，否则别起个头又超时
+            print(f"[dsh_task] 复用会话 {session_id} 本轮**什么都没执行**"
+                  f"（dsh_rc={dsh_rc}）→ 判定该会话已坏，换新会话重跑", flush=True)
+            try:
+                os.remove(_session_id_file(args.task, sentinel_root))
+            except OSError:
+                pass
+            dsh_rc, raw = run_agent(prompt, timeout_s, env,
+                                    prompt_file=os.path.join(sentinel, "prompt.txt"),
+                                    cwd=cwd, session_id="")
+            elapsed = round(time.time() - started, 1)
+            _write_agent_output(sentinel, dsh_rc, elapsed, raw)
+            got_sid = _session_id_from_events(raw)
+            used_turn = _turn_from_events(raw)
+            if got_sid:
+                _write_session_id(args.task, got_sid, sentinel_root, turns=used_turn)
+                print(f"[dsh_task] 自愈后新会话已保存：{got_sid}（turn={used_turn}）",
+                      flush=True)
+            attempts = read_attempts(sentinel)
+            if not attempts:
+                _fb = os.path.join(PROJ, "_logs", "dsh-sentinel",
+                                   os.path.basename(sentinel))
+                if os.path.abspath(_fb) != os.path.abspath(sentinel):
+                    attempts = [a for a in read_attempts(_fb) if _attempt_after(a, started)]
+            verdict = read_verdict(sentinel)
+            events = summarize_events(raw)
+
     if dsh_rc == TIMEOUT:
         # The agent ran out of time. Two very different situations hide here, and
         # conflating them is exactly what produced the 2026-10-29 false alarms:
