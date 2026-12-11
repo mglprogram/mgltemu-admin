@@ -299,9 +299,16 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                         quota[s] = 0
                 for s in order:
                     q = quota.get(s, 0)
+                    # 用户 2026-12-11：保活也不许超卖。pool 取的是「各店仓内最大值」，
+                    # 但某些店有禁借组/本店借不到货，自己只能发 total 件；
+                    # 目标绝不能超过本店自己套规则后的仓内可用（否则挂了发不出）。
+                    own_total = float(members[s].get("total") or 0)
+                    q = min(q, int(own_total))
                     act = _action(q, int(members[s].get("now") or 0))
-                    put(s, members[s], q, act,
-                        "；".join(notes) + "；本店日均%.2f" % _get_daily(members[s]), mode)
+                    note = "；".join(notes) + "；本店日均%.2f" % _get_daily(members[s])
+                    if q < quota.get(s, 0):
+                        note += "；本店只能发%g件（池子按别店最大值）→ 压到%d" % (own_total, q)
+                    put(s, members[s], q, act, note, mode)
             else:
                 for s in order:
                     # 线上本来就是 0 的行（_action 给「不动」），不要每轮重复提交 OVERWRITE
