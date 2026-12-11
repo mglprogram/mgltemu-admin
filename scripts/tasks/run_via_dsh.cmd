@@ -111,9 +111,60 @@ set "RC=%ERRORLEVEL%"
 REM Keep a SPACE before ">>" (RC=0 would otherwise become a handle redirect).
 echo ===== dsh run end %DATE% %TIME% rc=%RC% ===== >> "%LOG%"
 
+REM ---- FALLBACK: DSH never got to run the business (2026-12-11) ----
+REM Measured twice in a row (12-10 rc=124 timeout, 12-11 rc=71 model API 429):
+REM the DSH session dies BEFORE calling the inner .cmd, so a whole day of
+REM shipping is silently lost. The rc alone cannot tell "agent never ran" from
+REM "business ran and failed", so judge by OUTPUT instead:
+REM   the inner .cmd always writes _logs\fulfill-daily\<date>.log.
+REM   If today's business log is missing (or empty), nothing shipping-related
+REM   happened -> bypass DSH and run the inner .cmd directly.
+REM Safety: :direct calls the SAME inner .cmd, and that one has the skip-date
+REM gate + window lock, so a duplicate run is not possible: the first run that
+REM actually started already created the log and holds the lock.
+REM Skipped when the inner .cmd itself produced a log AND exited nonzero
+REM (that is a real business failure, retrying would double-ship).
+if not "%RC%"=="0" call :try_direct_fallback
+set "RC=%ERRORLEVEL%"
+echo ===== run_via_dsh final %DATE% %TIME% rc=%RC% ===== >> "%LOG%"
+
 REM Do NOT call notify_panel here: the INNER run_*.cmd already does it, and
 REM the panel-refresh task itself must never hook itself (self-excitation).
 endlocal & exit /b %RC%
+
+:try_direct_fallback
+REM Returns RC via ERRORLEVEL: the direct run's code, or the original %RC%
+REM when the business clearly did run (so we keep the honest business rc).
+REM
+REM Only the fulfill task is covered: its inner .cmd always writes
+REM _logs\fulfill-daily\<date>.log. No log = the inner .cmd never started
+REM (the DSH session died first). Other tasks have different log layouts;
+REM leave them alone (DSH_FALLBACK=0 also disables this).
+if /i "%DSH_FALLBACK%"=="0" exit /b %RC%
+if /i not "%TASK%"=="TEMU-Fulfill-Daily" exit /b %RC%
+set "BLOGDIR=%PROJ%\_logs\fulfill-daily"
+set "BLOG="
+for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd"') do set "BLOG=%BLOGDIR%\%%i.log"
+if exist "%BLOG%" (
+  for %%F in ("%BLOG%") do if %%~zF GTR 0 (
+    echo ===== fallback skipped: business log exists (dsh rc=%RC% is the real result) ===== >> "%LOG%"
+    exit /b %RC%
+  )
+)
+echo. >> "%LOG%"
+echo ===== FALLBACK: dsh rc=%RC% and no business log -^> run inner directly %DATE% %TIME% ===== >> "%LOG%"
+cd /d "%PROJ%"
+if not defined INNER (
+  for /f "usebackq delims=" %%A in (`%PY% "%~dp0_inner_of.py" "%TASK%"`) do set "INNER=%%A"
+)
+if not defined INNER (
+  echo ===== FALLBACK FAILED %DATE% %TIME% task=%TASK% : no inner command ===== >> "%LOG%"
+  exit /b %RC%
+)
+call "%PROJ%\%INNER%"
+set "FRC=%ERRORLEVEL%"
+echo ===== FALLBACK end %DATE% %TIME% rc=%FRC% ===== >> "%LOG%"
+exit /b %FRC%
 
 :direct
 REM Kill switch path: no agent, no sentinel, exit code is the INNER one.
