@@ -752,6 +752,23 @@ def apply_rules(panel: dict, store: str, rules_path: Path = None) -> dict:
             if best > own_v:
                 bump(kt, size, best, "替发 %s→%s" % (who, br.get("target")))
 
+    # ③ 求和（用户 2026-12-11）：目标款某尺码可得 = 各来源同尺码库存 **相加**
+    #    写法：{"target": "207310-3BHC", "sources": ["207310-1B","207310-1H","207310-1C"]}
+    #    与 recipes（取 min/用量）不同：这里是「多款合并成一个款来卖」，数量直接累加。
+    for r in seg.get("sums") or []:
+        tgt, srcs = r.get("target"), r.get("sources") or []
+        kt = _style_key(tgt)
+        if not kt or not srcs:
+            continue
+        stocks = [style_stock(x) for x in srcs]
+        sizes = set()
+        for s in stocks:
+            sizes |= set(s)
+        for size in sizes:
+            total = sum(s.get(size, 0.0) for s in stocks)
+            if total > 0:
+                bump(kt, size, total, "求和 " + "+".join(srcs))
+
     # ② 拆解
     for r in rc:
         tgt, comps = r.get("target"), r.get("components") or []
