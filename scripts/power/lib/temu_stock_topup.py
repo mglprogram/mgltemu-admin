@@ -46,7 +46,7 @@ def _snapshot_cache_path(cfg: dict) -> Path:
     return out / "probe_snap_cache.json"
 
 
-def _fetch_html(url: str, timeout: float = 60.0) -> str:
+def _fetch_html(url: str, timeout: float = 20.0) -> str:
     """取看板 HTML。
 
     看板在 `*.app.workbuddy.host`（腾讯云国内）→ 直连。
