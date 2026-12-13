@@ -35,6 +35,7 @@ r"""TEMU 域**统一的登录态兜底**（2026-10-10 用户口径）。
 import os
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 POWER = os.path.dirname(HERE)                       # scripts/power
@@ -53,6 +54,75 @@ def should_guard(action: str, store: str = "", port: int = 0) -> bool:
     if str(action or "") in SKIP_ACTIONS:
         return False
     return True
+
+
+def _run_with_hard_timeout(cmd: list, timeout: float, cwd: str = "") -> tuple:
+    """跑子进程并**保证 timeout 真的生效**，返回 `(out, rc)`。
+
+    ★ 2026-12-13 治本（用户：「去找最本质的问题并修复」）：
+      原来用 `subprocess.run(..., capture_output=True, timeout=300)`。
+      2026-12-13 08:50 那轮实测：BHY 触发授权后进程**卡在
+      `subprocess.py:1606 _wait → WaitForSingleObject` 直到被 Ctrl+C 打断**，
+      300s 的 timeout 形同虚设，整轮拖到 Windows 30 分钟上限被强杀（267014）。
+
+      根因是 Windows 的经典陷阱：`capture_output=True` 用的是**管道**，
+      而 `run_temu_auth.py` 会驱动紫鸟/CDP，**孙进程继承了管道写端**；
+      `communicate()` 要等管道 EOF，`timeout` 到期后 `run` 只 kill 直接子进程，
+      孙进程仍握着写端 ⇒ 父进程永远等不到 EOF，无限挂起。
+
+      修法（两处一起）：
+        ① **不用管道**：stdout/stderr 重定向到临时文件，没有句柄可被继承；
+        ② 用 `Popen` + 轮询 `poll()`，超时就 `taskkill /T /F` 杀**整棵树**。
+      这样 timeout 是硬上限，最坏就是 timeout 秒后返回，不会拖垮整轮任务。
+    """
+    import tempfile  # noqa: PLC0415
+
+    kw = {}
+    if os.name == "nt":
+        # 不给子进程新窗口，也不让它继承我们的控制台
+        kw["creationflags"] = 0x08000000 | 0x00000200   # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+
+    fout = tempfile.TemporaryFile()
+    ferr = tempfile.TemporaryFile()
+    try:
+        p = subprocess.Popen(cmd, cwd=(cwd or None), stdout=fout, stderr=ferr,
+                             stdin=subprocess.DEVNULL, **kw)
+        deadline = time.time() + float(timeout)
+        while True:
+            rc = p.poll()
+            if rc is not None:
+                break
+            if time.time() >= deadline:
+                _kill_tree(p)
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            time.sleep(0.2)
+        fout.seek(0)
+        ferr.seek(0)
+        out = (fout.read().decode("utf-8", "replace")
+               + ferr.read().decode("utf-8", "replace"))
+        return out, rc
+    finally:
+        try:
+            fout.close()
+            ferr.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _kill_tree(p) -> None:
+    """连**孙进程**一起杀（Windows 用 taskkill /T）。杀不掉也不抛。"""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                           capture_output=True, timeout=20)
+        else:
+            p.kill()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        p.wait(timeout=10)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def ensure_auth(store: str, port: int = 0, log=print, timeout: float = 300.0,
@@ -84,10 +154,7 @@ def ensure_auth(store: str, port: int = 0, log=print, timeout: float = 300.0,
         cmd += [str(x) for x in extra_args]
     log("[授权兜底] 先跑一次授权（幂等；已登录会秒过）：%s" % " ".join(cmd[1:]))
     try:
-        p = subprocess.run(cmd, cwd=POWER, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout)
-        out = (p.stdout or "") + (p.stderr or "")
-        rc = p.returncode
+        out, rc = _run_with_hard_timeout(cmd, timeout=timeout, cwd=POWER)
     except subprocess.TimeoutExpired:
         log("[授权兜底] ⚠ 超时（%ss）→ 不阻断，交业务自行报错" % int(timeout))
         return {"ran": True, "ok": False, "skipped": False, "reason": "超时", "out": ""}
