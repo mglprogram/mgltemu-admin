@@ -40,18 +40,15 @@ def test_ensure_auth_does_not_use_pipe_run():
     assert "_run_with_hard_timeout" in body, "ensure_auth 必须走 _run_with_hard_timeout"
 
 
-def test_hard_timeout_helper_exists():
+def test_hard_timeout_delegates_to_proc_util():
+    """2026-12-14：本地实现已抽到 scripts/proc_util.py，此处只保留薄封装。"""
     src = _src()
-    assert re.search(r"def _run_with_hard_timeout\b", src), "缺少 _run_with_hard_timeout()"
-    assert re.search(r"def _kill_tree\b", src), "缺少 _kill_tree()（要杀整棵树）"
-
-
-def test_hard_timeout_kills_tree():
-    """超时必须用 taskkill /T 连孙进程一起杀，否则管道仍被占。"""
-    src = _src()
-    m = re.search(r"def _kill_tree\((.{0,900}?)\n(?=def )", src, re.S)
-    assert m, "找不到 _kill_tree 定义"
-    assert "/T" in m.group(1), "_kill_tree 必须 taskkill /T（杀整棵树，含孙进程）"
+    m = re.search(r"def _run_with_hard_timeout\((.{0,700}?)\n(?=def )", src, re.S)
+    assert m, "找不到 _run_with_hard_timeout 定义"
+    assert "proc_util.run_hard_text" in m.group(1), (
+        "_run_with_hard_timeout 必须委托共享的 proc_util.run_hard_text")
+    assert "subprocess.Popen" not in m.group(1), "不应再自带本地 Popen 实现"
+    assert "def _kill_tree" not in src, "杀树逻辑已统一到 proc_util，不应再有本地副本"
 
 
 def test_hard_timeout_actually_enforced():

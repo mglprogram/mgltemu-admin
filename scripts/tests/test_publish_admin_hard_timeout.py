@@ -1,17 +1,12 @@
 # -*- coding: utf-8 -*-
-"""钉住「publish_admin.run() 的 timeout 必须硬生效」——2026-12-14 流量加速周更 rc=2 的本质。
+"""钉住「publish_admin.run() 委托共享硬超时工具」——2026-12-14 流量加速周更 rc=2 的本质。
 
-报障（2026-12-14 06:00 → 07:10，飞书告警）：
-    TEMU流量加速周更  结果码 2
-    原因：Command '[...\\build_presale_data.py]' timed out after 900 seconds
-
-本质：`publish_admin.run()` 用 `subprocess.run(capture_output=True, timeout=900)`。
-`build_presale_data.py` 驱动紫鸟/CDP，**孙进程继承了管道写端**；
-communicate() 永远等不到 EOF，timeout 到期后只 kill 直接子进程，孙进程仍握着写端
-⇒ 白白耗满 900 秒才抛错，整轮 06:00→07:10 白跑。
-这与 2026-12-13 在 auth_guard.ensure_auth 修掉的是同一个 Windows 陷阱。
-
-修法：① 不用管道（临时文件）；② Popen + poll() + taskkill /T 杀整棵树。
+报障（2026-12-14 06:00 → 07:10）：
+    TEMU流量加速周更 rc=2，发布阶段 build_presale_data.py timed out after 900s
+本质：Windows 上 subprocess.run(capture_output=True, timeout=N) 的 timeout
+形同虚设（孙进程继承管道写端 → communicate 永远等不到 EOF）。
+2026-12-14 已把 auth_guard / publish_admin 两处统一抽到 scripts/proc_util.py。
+本测试钉住 publish_admin.run 必须走共享实现，不再自带一份。
 """
 import os
 import re
@@ -27,38 +22,26 @@ def _src():
         return fh.read()
 
 
-def test_run_does_not_use_pipe():
+def test_run_delegates_to_proc_util():
     src = _src()
-    m = re.search(r"def run\((.{0,2500}?)\n(?=class |def )", src, re.S)
+    m = re.search(r"def run\((.{0,700}?)\n(?=def |class |\Z)", src, re.S)
     assert m, "找不到 run() 定义"
-    body = m.group(1)
-    # 去掉 docstring 与注释，只看真正的代码行
-    body = re.sub(r'""".*?"""', "", body, flags=re.S)
+    body = re.sub(r'""".*?"""', "", m.group(1), flags=re.S)
     code = "\n".join(ln for ln in body.splitlines() if not ln.strip().startswith("#"))
-    assert "capture_output=True" not in code, (
-        "run() 不能用 capture_output（孙进程继承管道 ⇒ timeout 失效、白等 900s）")
-    assert "Popen" in code, "run() 必须用 Popen + 轮询"
-    assert "taskkill" in code or "_kill_tree" in code, "超时必须杀整棵树"
-
-
-def test_run_returns_compat_object():
-    """调用方只用 returncode/stdout/stderr，替身必须都有。"""
-    src = _src()
-    assert "_CompletedProcess" in src
-    m = re.search(r"class _CompletedProcess\b(.{0,600})", src, re.S)
-    assert m, "找不到 _CompletedProcess 类定义"
-    for attr in ("returncode", "stdout", "stderr"):
-        assert attr in m.group(1), "_CompletedProcess 缺 %s" % attr
+    assert "proc_util.run_hard" in code, "run() 必须委托 scripts.proc_util.run_hard"
+    assert "capture_output=True" not in code, "不能再用会挂死的管道 timeout"
+    # 不应再自带本地实现
+    assert "_kill_tree" not in src and "_CompletedProcess" not in src, (
+        "本地重复实现已移除，统一走 proc_util")
 
 
 def test_timeout_is_enforced_for_grandchild():
-    """行为测试：子进程 spawn 一个挂住的孙进程，必须在 timeout 附近返回。"""
+    """行为测试：经 run() 跑一个 spawn 挂住孙进程的命令，timeout 必须硬生效。"""
     sys.path.insert(0, os.path.dirname(PUB))
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     import importlib.util  # noqa: PLC0415
     spec = importlib.util.spec_from_file_location("_pa_probe", PUB)
     mod = importlib.util.module_from_spec(spec)
-    # 只加载模块级定义，不执行 main
     spec.loader.exec_module(mod)  # noqa: F401
 
     code = (
