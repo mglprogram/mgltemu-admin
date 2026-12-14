@@ -95,8 +95,82 @@ def bad(msg: str) -> None:
 
 
 def run(cmd, cwd=None, env=None, timeout=900):
-    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", cwd=cwd, env=env, timeout=timeout)
+    """跑子进程并**保证 timeout 真的生效**。
+
+    ★ 2026-12-14 治本（用户：「找出本质问题并修复」）：
+      原来是 `subprocess.run(capture_output=True, timeout=900)`。2026-12-14 06:00
+      流量加速周更在发布阶段报
+      `Command '[...build_presale_data.py]' timed out after 900 seconds`，
+      整轮 06:00→07:10 白跑、rc=2 告警。
+      而 `build_presale_data.py` 会驱动紫鸟/CDP —— 孙进程继承了**管道写端**，
+      `communicate()` 永远等不到 EOF，`timeout` 到期后 run 只 kill 直接子进程，
+      孙进程还握着写端 ⇒ 白白耗满 900 秒。
+      这与 2026-12-13 在 `auth_guard.ensure_auth` 修掉的是**同一个 Windows 陷阱**，
+      只是这里更通用（所有 build_data 子步骤都走它）。
+
+      修法同 auth_guard：① stdout/stderr 重定向到临时文件（无句柄可继承）；
+      ② Popen + 轮询 poll()，超时 taskkill /T /F 杀整棵树。
+
+    返回一个带 `returncode` / `stdout` / `stderr` 的对象，调用方无需改动。
+    """
+    import tempfile  # noqa: PLC0415
+
+    kw = {}
+    if os.name == "nt":
+        kw["creationflags"] = 0x08000000 | 0x00000200   # CREATE_NO_WINDOW | NEW_PROCESS_GROUP
+
+    fout = tempfile.TemporaryFile()
+    ferr = tempfile.TemporaryFile()
+    try:
+        p = subprocess.Popen(cmd, cwd=(cwd or None), env=env,
+                             stdout=fout, stderr=ferr, stdin=subprocess.DEVNULL, **kw)
+        deadline = time.time() + float(timeout)
+        while True:
+            rc = p.poll()
+            if rc is not None:
+                break
+            if time.time() >= deadline:
+                _kill_tree(p)
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            time.sleep(0.2)
+        fout.seek(0)
+        ferr.seek(0)
+        return _CompletedProcess(
+            cmd, rc,
+            fout.read().decode("utf-8", "replace"),
+            ferr.read().decode("utf-8", "replace"))
+    finally:
+        for f in (fout, ferr):
+            try:
+                f.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+class _CompletedProcess:
+    """`subprocess.CompletedProcess` 的最小替身（只有调用方用到的三个字段）。"""
+
+    def __init__(self, args, returncode, stdout, stderr):
+        self.args = args
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def _kill_tree(p) -> None:
+    """连**孙进程**一起杀（Windows 用 taskkill /T）。杀不掉也不抛。"""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)],
+                           capture_output=True, timeout=20)
+        else:
+            p.kill()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        p.wait(timeout=10)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def node_exe() -> str:
