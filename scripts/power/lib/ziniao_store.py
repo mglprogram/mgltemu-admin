@@ -475,12 +475,12 @@ def _is_cdp(port: int, timeout: float = 3.0) -> bool:
         return False
 
 
-def probe_port_by_window(window_name: str) -> int:
-    """按紫鸟窗口名【前缀】匹配 `ziniaobrowser` 进程 → 取其监听端口并验 CDP。找不到返回 0。
+_REMOUNT_AT = {}          # 2026-12-15：window -> 上次自动重挂载时间（防抖）
+_REMOUNT_COOLDOWN = 90.0  # 同一窗口 90s 内最多自动重挂载一次
 
-    RL-022：页面会改窗口标题（实测 `TM-BHY-YJF    |    卖家中心`），精确 `-eq` 会当场探不到；
-    必须**前缀**匹配。端口每次开窗都变 → 一律现场探测，禁套用历史值（RL-002）。
-    """
+
+def _probe_port_raw(window_name: str) -> int:
+    """纯探测（不触发任何自愈）。probe_port_by_window 的内部实现。"""
     if not window_name:
         return 0
     ps_cmd = ("Get-Process ziniaobrowser -ErrorAction SilentlyContinue | "
@@ -512,6 +512,76 @@ def probe_port_by_window(window_name: str) -> int:
         if 10000 < port < 70000 and _is_cdp(port):
             return port
     return 0
+
+
+def _window_running_raw(window_name: str) -> bool:
+    """纯查窗口进程是否在（不触发自愈）。"""
+    if not window_name:
+        return False
+    try:
+        ps = _run([ps_exe(), "-NoProfile", "-Command",
+                   "Get-Process ziniaobrowser -ErrorAction SilentlyContinue | "
+                   "Where-Object { $_.MainWindowTitle -like '%s*' } | Measure-Object | "
+                   "Select-Object -ExpandProperty Count" % window_name], timeout=25)
+        return (ps.stdout or "").strip() not in ("", "0")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def probe_port_by_window(window_name: str, heal: bool = True) -> int:
+    """按紫鸟窗口名【前缀】匹配 `ziniaobrowser` 进程 → 取其监听端口并验 CDP。找不到返回 0。
+
+    RL-022：页面会改窗口标题（实测 `TM-BHY-YJF    |    卖家中心`），精确 `-eq` 会当场探不到；
+    必须**前缀**匹配。端口每次开窗都变 → 一律现场探测，禁套用历史值（RL-002）。
+
+    ★ 2026-12-15 自愈（Today-Sales 14:00 三店 rc=2 事故的治本）：
+      紫鸟窗口进程在、但没有 `--remote-debugging-port`（典型：用户手动点紫鸟 UI 开窗，
+      那次开窗不带调试端口）⇒ 所有依赖 CDP 的 TEMU 任务同时全挂，而旧逻辑探不到端口
+      就是直接 return 0 / rc=2，没人再把它救回来。
+      ⇒ 现在：端口 0 且窗口进程还在时，**自动 `ziniao-cli store open --id <storeId>`
+        重新挂载一次再重探**（实测重开后端口恢复：BEL 50706 / BHY 55906 / KLS 53027）。
+      防抖：同一窗口 90s 内最多自动重挂载一次（`_REMOUNT_AT`），避免高频调用反复开窗；
+      `heal=False` 只做纯探测（内部/检查用）。
+    """
+    p = _probe_port_raw(window_name)
+    if p or not window_name or not heal:
+        return p
+    # 端口 0：只有「窗口进程在」才自动重挂载（窗口不在是另一种情况，交给调用方 open）
+    if not _window_running_raw(window_name):
+        return 0
+    now = time.time()
+    if now - _REMOUNT_AT.get(window_name, 0.0) < _REMOUNT_COOLDOWN:
+        return 0
+    _REMOUNT_AT[window_name] = now
+    sid = _store_id_by_window(window_name)
+    if not sid:
+        return 0
+    try:
+        open_store(sid)
+    except Exception:  # noqa: BLE001
+        return 0
+    for _ in range(20):          # 最多等 40 秒
+        time.sleep(2)
+        p = _probe_port_raw(window_name)
+        if p:
+            return p
+    return 0
+
+
+def _store_id_by_window(window_name: str) -> str:
+    """按紫鸟窗口名反查 storeId（ziniao_power_map.json 单点映射）。"""
+    if not window_name:
+        return ""
+    try:
+        mp = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "data", "ziniao_power_map.json")
+        with open(mp, encoding="utf-8") as fh:
+            for it in (json.load(fh).get("mapping") or []):
+                if it.get("ziniao_window_name") == window_name:
+                    return it.get("ziniao_window_store_id") or ""
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
 
 
 def window_running(window_name: str) -> bool:
@@ -946,6 +1016,25 @@ def clean_dead_tabs(window_name: str = "", port: int = 0, dry_run: bool = False,
          % (window_name or ("port %s" % port), n_real, len(out["closed"]),
             len(out["kept"]), out["window_alive"], len(out["errors"])))
     return out
+
+
+def ensure_window_port(window_name: str, store_id: str = "", log=None, tries: int = 28) -> int:
+    """★ 2026-12-15 治本（Today-Sales 14:00 rc=1 事件）的兼容入口 → `probe_port_by_window`。
+
+    自愈逻辑已内置在新版 `probe_port_by_window(window_name, heal=True)` 里
+    （端口 0 + 窗口进程在 → `ziniao-cli store open --id` 重新挂载一次再重探，带 90s 防抖）。
+    这里只做薄封装，保留给历史调用点（fetch_focus_spus 等）。
+    """
+    p = probe_port_by_window(window_name, heal=False)
+    if p:
+        return p
+    p = probe_port_by_window(window_name, heal=True)
+    if p and log is not None:
+        try:
+            log("[自愈] ✓ 窗口 %s CDP 端口已恢复：%s" % (window_name, p))
+        except Exception:  # noqa: BLE001
+            pass
+    return p
 
 
 if __name__ == "__main__":  # 手工排查用：python ziniao_store.py <窗口名> [--clean]

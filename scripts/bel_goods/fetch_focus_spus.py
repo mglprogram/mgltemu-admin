@@ -279,6 +279,15 @@ def main() -> int:
     st = STORES[store]
     port = flux_auth.find_store_port(st["win"])
     if not port:
+        # ★ 2026-12-15 自愈：窗口进程还在但没有 CDP 端口（用户手动开窗不带调试端口）
+        #   → ziniao-cli store open 重新挂载再重探；成功就继续抓，失败才报错。
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "power" / "lib"))
+            import ziniao_store as _zs  # noqa: PLC0415
+            port = _zs.ensure_window_port(st["win"], log=log)
+        except Exception as _e:  # noqa: BLE001
+            log("   [自愈] 窗口重挂载失败（不阻断）：%s" % str(_e)[:100])
+    if not port:
         log("!! 未探测到窗口 %s 的 CDP 端口" % st["win"])
         return 2
     log(f"== {store} ({st['label']}) port={port}")
