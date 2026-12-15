@@ -1,0 +1,15 @@
+{
+  "name": "temu-bhy-waybill-download",
+  "title": "TEMU BHY 已下物流面单：批量下载与归档",
+  "description": "读取 TEMU 商家中心美国站 BHY 已下单包裹的面单，按订单号-运单号.pdf 归档。默认预览；confirm 后才通过已登录的紫鸟页面生成/下载面单，校验后原子落盘。不买面单、不确认发货。",
+  "version": "1.0.0",
+  "entry": "scripts/bhy_waybill.py",
+  "stores": {
+    "BHY": {
+      "company": "TM-BHY-YJF",
+      "storeId": "27697436126374",
+      "host": "agentseller-us.temu.com",
+      "default_output": "C:\\Users\\saing\\AppData\\Roaming\\ziniaobrowserdatas\\ziniao browser\\面单"
+    }
+  }
+}
