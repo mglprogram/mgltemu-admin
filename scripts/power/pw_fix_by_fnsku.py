@@ -36,7 +36,20 @@ import pw_session as SS  # noqa: E402
 
 BASE = "https://www.powerwarehouse.net/"
 STATUSES = ("下单失败", "已下单", "未下单", "已取消")
-DATE = ("2026-11-01", "2026-11-25")
+#: ★★ 2026-12-15 同 `pw_api.py` 的根因修复：这里也写死了 `("2026-11-01","2026-11-25")`。
+#:   `query()` 用它过滤 → 11-25 之后的单永远查不到（换 Fnsku 重下那步会判「未查到」）。
+#:   改为**调用时**动态算窗口（往前 90 天 ~ 明天）。
+DATE = ("2026-11-01", "2026-11-25")     # 保留旧名，下面 date_range() 才是实际用的
+
+
+def date_range(days: int = 90, today=None):
+    """查单日期窗口（动态，不写死）。2026-12-15 修。"""
+    import datetime as _dt  # noqa: PLC0415
+    t = today or _dt.date.today()
+    return ((t - _dt.timedelta(days=days)).isoformat(), (t + _dt.timedelta(days=1)).isoformat())
+
+
+DATE = date_range()        # 兼容旧引用：导入时按当天算（别再写死）
 
 
 def clean(c: str) -> str:
@@ -46,8 +59,9 @@ def clean(c: str) -> str:
 
 # ------------------------------------------------------------------ 查订单
 def query(pw, po: str) -> str:
+    _s, _e = date_range()
     body = {"act": "query_shop_order", "deliver_no": po, "shop_id": "", "ck_id": "",
-            "status": "", "start_date": DATE[0], "end_date": DATE[1],
+            "status": "", "start_date": _s, "end_date": _e,
             "country": "", "shop_types": "", "pb_str": "", "page": "1"}
     d = json.loads(pw.post("hwc_shop.php?is_ajax=1", body))
     return d.get("content") or ""

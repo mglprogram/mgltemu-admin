@@ -43,7 +43,32 @@ for _p in (os.path.join(_HERE, "lib"),
 import pw_session as SS  # noqa: E402
 
 BASE = "https://www.powerwarehouse.net/"
-DATE = ("2026-11-01", "2026-11-25")
+#: ★★ 2026-12-15 根因修复（真机：当天全店 hwc_order / pw_update_orders 全部 rc=42「查询没刷新出结果」）：
+#:   `DATE` 原本**硬编码**成 `("2026-11-01", "2026-11-25")`。`query()` 不传 start/end 就落进这个
+#:   过期区间 ⇒ 11-25 之后的新单**一条都查不到**（实况 `{"rows":0,"cb":1,"cnt":"0"}`），
+#:   于是 update_orders 认为没同步、hwc_order 没单可下、整链判软失败。
+#:   现在改成**按调用时刻动态算**：往前 90 天 ~ 明天（覆盖在途与刚下的单）。
+#:   想固定查某段历史：直接给 `query(start=..., end=...)`。
+_DATE_SPAN_DAYS = 90
+
+
+def _today() -> "date":
+    import datetime as _dt  # noqa: PLC0415
+    return _dt.date.today()
+
+
+def date_range(days: int = _DATE_SPAN_DAYS, today=None):
+    """查单默认窗口 `(start, end)` —— 动态、不写死（2026-12-15 修）。
+
+    帕沃尔 `query_shop_order` 的 `start_date/end_date` 是**日期区间过滤**，
+    写死过去的日期等于把新单全部滤掉。
+    """
+    import datetime as _dt  # noqa: PLC0415
+    t = today or _today()
+    return ((t - _dt.timedelta(days=days)).isoformat(), (t + _dt.timedelta(days=1)).isoformat())
+
+
+DATE = date_range()          # 兼容旧引用：导入时按当天算
 
 #: 仓库 → 选品器 ck / 下单 ck
 CK = {"加州3仓": "22", "加州三仓": "22", "kansas仓": "10", "kansas": "10"}
@@ -125,10 +150,15 @@ class PWApi:
     # ---------------------------------------------------------------- ① 查单
     def query(self, po: str = "", status: str = "", page: int = 1,
               start: str = "", end: str = "") -> dict:
-        """按单号/状态查发货单。返回 `{rows: [...], html: str}`。"""
+        """按单号/状态查发货单。返回 `{rows: [...], html: str}`。
+
+        ★ 2026-12-15：`start/end` 缺省用**调用时刻**算出的动态窗口（`date_range()`），
+          不再用写死的 `DATE`（那天会让今天的新单全部查不到）。
+        """
+        _s, _e = date_range()
         body = {"act": "query_shop_order", "deliver_no": po, "shop_id": "",
                 "ck_id": "", "status": status,
-                "start_date": start or DATE[0], "end_date": end or DATE[1],
+                "start_date": start or _s, "end_date": end or _e,
                 "country": "", "shop_types": "", "pb_str": "", "page": str(page)}
         d = self._json(self._post("hwc_shop.php?is_ajax=1", body,
                                   referer="hwc_shop.php?act=shop_order&pb=1"))
