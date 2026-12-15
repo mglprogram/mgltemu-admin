@@ -25,6 +25,16 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 OUT = Path(r"D:\AI-workplace\TEMU\out\203804-8SetA")
 
+#: 三个复色 → 标准色值（用户 2026-12-15 确认）
+#: ⚠ 一个颜色只能一个 SKC：多复色必须各用**不同标准色**，
+#:   自定义色 specId=0 会导致后台不生成 SKU 行（报 Product SKU List cannot be empty）。
+#:   B/C 目录素材与 A 完全相同（MD5 同），故图一样、仅货号与色名不同。
+SKCS = {
+    "8SetA": "黑色",
+    "8SetB": "深灰色",
+    "8SetC": "咖啡色",
+}
+
 CAT_ID = 29434
 SIZE_TPL = 17595979578157
 COLOR = "黑色"
@@ -74,6 +84,25 @@ def main() -> int:
     imgs = sorted((OUT / "img").glob("*.jpg"))
     if not imgs:
         raise SystemExit("没有图片（先跑 _prep_203804.py）")
+    skcs = []
+    for code, color in SKCS.items():
+        d = OUT if code == "8SetA" else (OUT / code / "img")
+        imgs = sorted((OUT / "img" if code == "8SetA" else OUT / code / "img").glob("*.jpg"))
+        if not imgs:
+            raise SystemExit("没有图片: %s" % d)
+        skcs.append({
+            "ext_code": "BHY-203804-%s" % code,
+            "color": color,
+            "images": [str(p).replace("\\", "/") for p in imgs],
+            "sizes": {
+                sz: {
+                    "ext_code": "BHY-203804-%s-%s" % (code, sz),
+                    "price_usd": PRICE,
+                    "weight_g": w,
+                    "stock": 0,
+                } for sz, w in WEIGHTS.items()
+            },
+        })
     sp = {
         "cat_id": CAT_ID,
         "sites": ["美国站"],
@@ -87,23 +116,15 @@ def main() -> int:
         "size_profile": "pants",
         "size_template_id": SIZE_TPL,
         "size_values": SIZE_VALUES,
-        "ext_code": "BHY-203804-8SetA",
-        "color": COLOR,
-        "images": [str(p).replace("\\", "/") for p in imgs],
+        "skcs": skcs,
         "default_volume_cm": [30, 25, 5],
-        "sizes": {
-            sz: {
-                "ext_code": "BHY-203804-8SetA-%s" % sz,
-                "price_usd": PRICE,
-                "weight_g": w,
-                "stock": 0,
-            } for sz, w in WEIGHTS.items()
-        },
     }
     p = OUT / "spec_203804-8SetA.json"
     p.write_text(json.dumps(sp, ensure_ascii=False, indent=2), encoding="utf-8")
     print("写出:", p)
-    print("  图 %d 张 | 尺码表 %s | $%.2f" % (len(imgs), SIZE_TPL, PRICE))
+    print("  尺码表 %s | $%.2f" % (SIZE_TPL, PRICE))
+    for s in skcs:
+        print("  %-24s %-6s 图 %d 张" % (s["ext_code"], s["color"], len(s["images"])))
     return 0
 
 
