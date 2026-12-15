@@ -1,12 +1,23 @@
 ---
 name: temu-bhy-waybill-download
-description: BHY（TM-BHY-YJF）已下单的物流面单批量下载并按「订单号-运单号.pdf」归档。用于给一批 PO-211 订单导出面单、补下 SwiftX/GOFO/UPS 面单、把随机文件名改成订单号-运单号。默认只预览；确认后才下载；不买面单、不确认发货。
+description: BHY（TM-BHY-YJF）已下单的物流面单批量下载并按「订单号-运单号.pdf」归档。用于给一批 PO-211 订单导出面单、补下 SwiftX/GOFO/UPS 面单、把随机文件名改成订单号-运单号。默认只预览；确认后才下载；卡住或 80007 时自动刷新、重新勾选同单重试；不买面单、不确认发货。
 ---
 
 # TEMU BHY 物流面单下载
 
-目录：`C:\Users\saing\.agents\skills\temu-bhy-waybill-download`，入口 `scripts/bhy_waybill.py`；记录与恢复分别见[接口与实测字段](reference.md)、[故障与恢复](operations.md)。
+目录：`C:\Users\saing\.agents\skills\temu-bhy-waybill-download`，入口 `scripts/run_pipeline.py`（一条命令；原下载能力在 `scripts/bhy_waybill.py`）；记录与恢复分别见[接口与实测字段](reference.md)、[自动刷新恢复规则](scripts/recovery_rules.md)。
 仅处理 **BHY / TM-BHY-YJF / storeId `27697436126374`** 的**美国站已下物流面单**。界面偶有旧承运商字段，以面单接口返回和实际 PDF 为准。
+
+## 一条命令（pipeline）
+
+```powershell
+python scripts/run_pipeline.py --orders .\po.txt --output "<归档目录>" --state .\pipeline_state.json            # 默认预览（env→plan→download→verify，不下载）
+python scripts/run_pipeline.py --output "<归档目录>" --state .\pipeline_state.json --apply --resume        # 确认后真正下载并归档
+python scripts/run_pipeline.py --stage plan --state .\pipeline_state.json                                   # 只跑某阶段
+python scripts/run_pipeline.py --from download --to verify --state .\pipeline_state.json --apply           # 从某阶段续跑
+```
+
+默认 dry-run，只有 `--apply` 会下载。阶段：env（店铺与登录态）→ plan（查订单/包裹）→ download（下载+自动刷新重试+归档）→ verify（PDF 回读）。状态存 `--state`。
 
 ## 工作步骤
 
@@ -21,7 +32,7 @@ description: BHY（TM-BHY-YJF）已下单的物流面单批量下载并按「订
    python scripts/bhy_waybill.py --orders .\po.txt --output "C:\Users\saing\AppData\Roaming\ziniaobrowserdatas\ziniao browser\面单" --confirm
    ```
    多子订单同一包裹只下一张，默认归给唯一的目标 PO；一个包裹关联多个目标 PO、重复 PO 或映射冲突时停下，不能凭猜测命名。`--resume` 跳过已有有效文件；默认不覆盖。
-4. **失败分流**：`80007` 不自动循环。真人重选目标后，报告提示，用户允许后仅重试一次 `--confirm --reselect-expired`。捕获的打印响应必须绑定单一包裹+运单号+PDF。详见故障文档。失败不改成买面单、重下物流、确认发货。
+4. **失败自动恢复（download 阶段）**：用户已授权卡住/超时/HTTP 500 或 `80007` 时，**自动刷新当前 BHY 面单页，重新勾选原包裹并重试下载**，最多 3 轮恢复；仍失败就停止并报告。响应必须绑定原包裹号、运单号、PDF；不另买面单、不换单、不重下物流、不确认发货。详见[恢复规则](scripts/recovery_rules.md)。
 5. **回读验收**：逐份检查命名 `订单号-运单号.pdf`、单页、真实 PDF 和内容，核对订单、包裹、运单号。对已归档的 15 份可只看文件不改名；其他“已打印”仅表示看过页，不等于本地已保存。
 
 ## 已测接口（从当前 BHY 登录页调用）
@@ -36,7 +47,7 @@ description: BHY（TM-BHY-YJF）已下单的物流面单批量下载并按「订
 
 ## 安全与归属
 
-- 登录在**现有紫鸟 BHY 页**复用，不改全局代理、不关闭用户页面、不在别的店铺调用。每次取实时端口，只在页面未响应时按用户允许的刷新建议处理；程序不自动导航/刷新/改单。用户要求探接口时可以开被动监听，但脚本的下载流程不靠监听。
+- 登录在**现有紫鸟 BHY 页**复用，不改全局代理、不关闭用户页面、不在别的店铺调用。每次取实时端口，只在页面未响应时按用户允许的刷新建议处理；下载恢复按用户授权可自动刷新原 BHY 面单标签页，不换 URL 参数、不切店、不重启紫鸟窗口或改订单。探接口时可开被动监听，下载流程不依赖监听。
 - 禁走：`batch_send`、购买/换物流/重新获取运单、`batch_confirm_send_package`、预约取件/提货单、人工确认发货；也不操纵系统打印机。
 - 凭证只在当前内存，绝不写 cookie、mallid、x-phan-data 或签名 URL 到日志/提交。读响应前先核对身份，下载文件只从上一响应拿到的签名面单地址访问。
 - PDF 的图片型 UPS 面单不能靠文本搜索，只校验承运商响应、包/运单映射、文件签名、可打开及单页；SwiftX/GOFO 用内嵌运输文字复核。最终检查文件名、页数、数量；其他页面不要盲套。

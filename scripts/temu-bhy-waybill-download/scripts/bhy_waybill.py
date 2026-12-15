@@ -286,6 +286,158 @@ class BrowserSession:
             if self._owns and self._runner is not None: await self._runner.stop()
 
 
+async def reload_same_page(session):
+    """User-authorized narrow refresh for the same BHY panel. Revalidate identity and reload login-bound RPCs."""
+    if session.page is None: raise WaybillError('没有已登录 BHY 页面，不能自动刷新')
+    await session.ensure_login()
+    current = urlsplit(session.page.url)
+    desired = urlsplit(WAYBILL)
+    if current.netloc != desired.netloc or current.path != desired.path:
+        raise WaybillError('当前不是 BHY 美国站面单页，拒绝跨店刷新')
+    try:
+        result = await asyncio.wait_for(session.page.reload(wait_until='domcontentloaded', timeout=15000), 22)
+        if result is not None and not result.ok: raise WaybillError('刷新后 HTTP ' + str(result.status))
+        await session.ensure_login()
+    except WaybillError: raise
+    except Exception as ex:
+        raise WaybillError('BHY 原面单页刷新或登录复核失败: ' + type(ex).__name__) from ex
+    return True
+
+
+async def reselect_current_scope(session, item):
+    """Query same original PO, check exact package and download the freshly issued PDF from panel UI."""
+    import time as _time
+    if session.page is None: raise WaybillError('没有 BHY 页面，不能重选')
+    await session.ensure_login()
+    target=urlsplit(session.page.url)
+    if target.netloc != urlsplit(WAYBILL).netloc or target.path != urlsplit(WAYBILL).path:
+        raise WaybillError('不是 BHY 美国站面单标签，拒绝重选')
+    pg=session.page
+    # 80007 may show a stale confirmation; cancel only that dialog on target tab, not the whole page/browser.
+    cancel=pg.get_by_role('button',name='暂不下载',exact=True)
+    if await cancel.count() and await cancel.first.is_visible(): await cancel.first.click(timeout=1200)
+    rows=await discover(session,[item['po']])
+    if len(rows)!=1 or rows[0]['package_sn']!=item['package_sn'] or rows[0]['tracking']!=item['tracking']:
+        raise WaybillError('刷新重查未唯一匹配原包裹')
+    fresh=rows[0]
+    if fresh.get('has_sent_package') or fresh.get('label_status')!=1:
+        raise WaybillError('原包裹状态不再是已下单待下载')
+    inp=pg.locator('input[placeholder="多个以空格，逗号分隔"]')
+    if await inp.count()!=3:
+        ex=[x for x in await pg.get_by_text('展开',exact=True).all() if await x.is_visible()]
+        if not ex: raise WaybillError('筛选区没有展开入口')
+        await ex[-1].click(timeout=1500)
+        if await inp.count()!=3: raise WaybillError('展开筛选区仍找不到订单号输入')
+    await inp.nth(1).fill(item['po'])
+    async with pg.expect_response(lambda r:urlsplit(r.url).path=='/mms/eagle/package/main_batch_query' and r.request.method=='POST',timeout=12000) as r0:
+        await pg.get_by_role('button',name='查询',exact=True).click(timeout=2000)
+    response0=await r0.value
+    if response0.status!=200: raise WaybillError('筛选后列表查询失败')
+    listed=records_from_query(await response0.json(),[item['po']])
+    if len(listed)!=1 or (listed[0]['package_sn'],listed[0]['tracking'])!=(item['package_sn'],item['tracking']): raise WaybillError('刷新后筛选返回的原包裹不一致')
+    row=pg.locator('tbody tr').filter(has_text=item['tracking']).filter(has_text=item['po']).filter(has_text=item['package_sn'])
+    if await row.count()!=1: raise WaybillError('当前筛选表不是唯一的原目标面单')
+    box=row.first.locator('label[data-testid="beast-core-checkbox"]').first
+    await box.wait_for(state='visible',timeout=1800)
+    if await box.get_attribute('data-checked')!='true': await box.click(timeout=1800)
+    btn=pg.get_by_role('button',name='确认下载',exact=True)
+    trigger=None
+    menu=pg.get_by_text('批量下载物流面单',exact=True).filter(has_not_text='批量打印')
+    if not (await btn.count() and await btn.first.is_visible()):
+        await pg.get_by_role('button',name='批量打印物流单据',exact=True).click(timeout=2000)
+        await menu.first.wait_for(state='visible',timeout=2500)
+    async with pg.expect_response(lambda r:urlsplit(r.url).path=='/mms/eagle/package/batch_print_shipping_label' and r.request.method=='POST',timeout=12000) as got:
+        if not (await btn.count() and await btn.first.is_visible()): await menu.last.click(timeout=1800)
+        await btn.first.wait_for(state='visible',timeout=2500)
+        dlg=pg.locator('.TB_modal,[role=dialog]').filter(has_text='确认要下载物流面单')
+        if await dlg.count():
+            content=await dlg.last.inner_text()
+            if not all(x in content for x in (item['po'],item['package_sn'],item['tracking'])):
+                raise WaybillError('确认下载弹窗与原始包裹不一致')
+        async with pg.expect_response(lambda r:urlsplit(r.url).path.startswith('/pkg-label-u/') and r.request.method=='GET',timeout=15000) as r1:
+            await btn.first.click(timeout=2000)
+            res=await got.value
+    if res.status!=200: raise WaybillError('刷新后下载接口状态码 '+str(res.status))
+    payload=await res.json()
+    merged=(payload.get('result') or {}).get('merged_shipping_label_url')
+    if payload.get('success') is not True or payload.get('error_code')!=0:
+        raise WaybillError('刷新重选后平台仍拒绝: '+str(payload.get('error_code')))
+    if not merged: raise WaybillError('刷新后下载响应缺新地址')
+    url=normalize_pdf_url(merged,host=target.netloc)
+    # Bind returned metadata to exact original package/order before using the freshly issued PDF URL.
+    try:
+        asset=await r1.value
+        if asset.status!=200 or (asset.headers.get('content-type') or '').split(';')[0]!='application/pdf':
+            raise WaybillError('刷新后的下载不是 PDF: HTTP '+str(asset.status))
+        raw=await asset.body()
+    except WaybillError: raise
+    except Exception:
+        # The download may have moved to a blob or completed beyond Chromium's network buffer.
+        # Fetch only the newly issued PDF URL, against the exact backend metadata, never replay the print endpoint.
+        raw,info,_=await fetch_pdf_bytes_for_label(session,payload,item,url)
+        return raw,info,url
+    _,info=verify_download_payload(payload,item,raw,host=target.netloc)
+    return raw,info,url
+
+
+async def fetch_pdf_bytes_for_label(session,payload,item,url):
+    await session.ensure_login()
+    host=urlsplit(session.page.url).netloc
+    normalize_pdf_url(url,host=host)
+    await session.evaluate("""async (u) => {window.__bhyFreshPdfFetch=u;}""",url)
+    raw=await fetch_pdf_in_main_world(session.page,url)
+    _,info=verify_download_payload(payload,item,raw,host=host)
+    return raw,info,url
+
+
+async def fetch_pdf_in_main_world(page,url):
+    encoded=base64.b64encode(url.encode('utf-8')).decode('ascii')
+    obj=await page.evaluate("""async (enc) => {
+       const u=atob(enc);
+       const r=await fetch(u,{credentials:'same-origin',cache:'no-store'});const b=new Uint8Array(await r.arrayBuffer());
+       if(b.length>24*1024*1024)throw new Error('PDF oversized');let s='';for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode(...b.subarray(i,i+32768));
+       return {status:r.status,type:r.headers.get('content-type'),b64:btoa(s)};
+    }""",encoded)
+    if obj.get('status')!=200 or not obj.get('b64') or (obj.get('type') or '').split(';')[0]!='application/pdf':
+        raise WaybillError('本轮面单 PDF 下载失败: '+str(obj.get('status')))
+    return base64.b64decode(obj['b64'],validate=True)
+
+
+async def recover_failed(session, items, *, retry_80007=False):
+    """Bounded user-authorized same-tab recovery. Never buys, switches store, ships, or overwrites files."""
+    for item in items:
+        original = dict(item)
+        last_error = '刷新后恢复失败'
+        rounds = getattr(session, '_recovery_rounds', 0)
+        while rounds < 3:
+            rounds += 1; session._recovery_rounds = rounds
+            if rounds > 1: await asyncio.sleep(1)
+            refresh = getattr(session, 'refresh_page', None)
+            if refresh is not None:
+                try:
+                    did_refresh = await refresh()
+                    if did_refresh is False: raise WaybillError('刷新操作未成功')
+                except Exception as ex:
+                    last_error = str(ex)[:150]
+                    if rounds == 3: break
+                    continue
+            # Real recovery always calls the first-party selector helper; test-only session can supply it.
+            try:
+                chooser = getattr(session,'reselect_page',None) if getattr(session,'_injected_reselect',False) else None
+                if chooser is None: chooser = lambda x: reselect_current_scope(session,x)
+                raw, info, url = await chooser(original)
+                if not isinstance(raw,bytes) or not raw.startswith(b'%PDF-'): raise WaybillError('重试返回非 PDF')
+                return raw, info, url, rounds
+            except Exception as ex:
+                last_error = str(ex)[:150]
+                # 80007/超时/500 靠有限轮次兜底；身份、交易状态、权限不匹配直接停。
+                if any(x in last_error for x in ('发生变化', '不一致', '未唯一', '不再', '登录', '授权', '不再支持', '禁止','确认下载弹窗')):
+                    break
+                continue
+        raise WaybillError(f'自动刷新重试已停止（未完成）: {last_error}')
+    raise WaybillError('没有可恢复的原包裹')
+
+
 async def discover(session, orders):
     await session.ensure_login(); records = {}
     for pos in (orders[i:i+10] for i in range(0, len(orders), 10)):
@@ -295,14 +447,14 @@ async def discover(session, orders):
           return {status:r.status,text:await r.text()};
         }"""
         rr = await session.evaluate(js, body)
-        if rr.get('status') != 200: raise WaybillError(f'面单列表查询 HTTP {rr.get("status")}；核对当前店/登录后刷新重查，不自动重试')
+        if rr.get('status') != 200: raise WaybillError(f'面单列表查询 HTTP {rr.get("status")}')
         for row in records_from_query(json.loads(rr.get('text', '')), pos): records[row['po']] = row
     return [records[po] for po in orders if po in records]
 
 
 async def fetch_verified_label(session, item, verify=True, retry_80007=False):
-    """Generate/download the already-purchased label. NOT /batch_send; never confirms shipping.
-    retry_80007=True only after the current row was explicitly rechecked by a human in the real panel.
+    """Generate/download the already-purchased label. Never confirms shipping.
+    With retry_80007, 80007 triggers the authorized same-page refresh and reselect of the exact original package.
     """
     await session.ensure_login()
     payload = {'package_sn_list': [item['package_sn']], 'batch_event_type': 2, 'pdf_format': True}
@@ -316,20 +468,23 @@ async def fetch_verified_label(session, item, verify=True, retry_80007=False):
     if body.get('success') is not True and code == 80007:
         # 80007 is bound to the server's selected-label state, not just a missing request field.
         if not retry_80007:
-            raise WaybillError('80007 面单打印选择失效：真人重新勾选当前目标行后，用 --confirm --reselect-expired 重试一次')
-        try:
-            async with session.page.expect_response(lambda r: urlsplit(r.url).path == '/mms/eagle/package/batch_print_shipping_label' and r.request.method == 'POST', timeout=10000) as got:
-                # Switch to the panel's actual 批量下载物流面单 menu only after a human rechecks the row.
-                await session.page.get_by_text('批量下载物流面单', exact=True).click(timeout=1800)
-                btn = session.page.get_by_role('button', name='确认下载', exact=True)
-                await btn.wait_for(state='visible', timeout=2500)
-                await btn.click(timeout=1600)
-            ui = await got.value
-        except Exception as ex:
-            raise WaybillError('重选路径未出现预期确认窗，请到页面核实/必要时刷新，不重复调用: ' + type(ex).__name__) from ex
-        if ui.status != 200: raise WaybillError('界面选择重下 HTTP ' + str(ui.status))
-        body = json.loads(await ui.text());code = body.get('error_code')
-        if body.get('success') is not True: raise WaybillError('重新勾选后的下载未成功: ' + str(code))
+            raise WaybillError('80007 面单打印选择失效；允许自动恢复时刷新原页并重选原包裹')
+        if hasattr(session,'_injected_reselect') and getattr(session,'_injected_reselect',False):
+            return await session.reselect_page(item)
+        # A real session refreshes the same BHY tab rather than retrying an expired selection on the stale DOM.
+        if session.page is None: raise WaybillError('没有 BHY 页面，不能自动恢复')
+        for attempt in range(1,4):
+            if attempt>1: await asyncio.sleep(1)
+            await reload_same_page(session)
+            try:
+                return await reselect_current_scope(session,item)
+            except Exception as ex:
+                # Retry 80007 and single HTTP/read failures; stop immediately on wrong identity or login/lost tab.
+                code = str(ex)
+                if any(x in code for x in ('不一致','未唯一','不再','登录','授权','不再支持','禁止','不允许')):
+                    raise WaybillError('恢复停止，不换单: '+code[:160]) from ex
+                if attempt==3: raise WaybillError(f'刷新自动重选 {attempt} 轮后仍未成功: '+code[:150]) from ex
+        raise WaybillError('面单自动恢复未完成')
     if body.get('success') is not True or body.get('error_code') != 0:
         raise WaybillError(f'重选后仍失败: {code} {body.get("error_msg", "")}'.strip())
     label = (body.get('result') or {}).get('shipping_label_info_list')
@@ -371,7 +526,7 @@ def build_cli():
     ap.add_argument('--saved', help='读取已探测好的发现清单，便于预览后确认')
     ap.add_argument('--resume', action='store_true', help='仅跳过已有且可验证的文件，保留原字节，不覆盖')
     ap.add_argument('--audit-note', help='可选审计记录路径，只保持订单号、运单号、接口结果，不记录凭证或签名 URL')
-    ap.add_argument('--reselect-expired', action='store_true', help='仅对已有下单的白名单面单，真人刚重新勾选后允许跑一次界面确认下载；80007 不循环')
+    ap.add_argument('--reselect-expired', action='store_true', help='卡住/HTTP失败/80007 时自动刷新原 BHY 面单页重查并重新勾选原包裹，最多3轮（用户已授权，默认建议开启）')
     ap.add_argument('--plan-out', help='将本次查询出的包裹清单/端口保存为 JSON，用于核对后 --saved --confirm')
     ap.add_argument('--version', action='version', version=VERSION)
     return ap
@@ -396,8 +551,6 @@ async def async_cli(args):
     if output.resolve() == Path(output.resolve().anchor): raise WaybillError('不能直接归档到磁盘根目录')
     if args.port and args.port < 1024: raise WaybillError('端口无效，应使用紫鸟内核现场分配的 CDP 端口')
     if args.port and args.port in (9480, 9481, 9097, 7897): raise WaybillError('不是紫鸟内核 CDP 端口')
-    if args.saved and not args.port and args.reselect_expired:
-        raise WaybillError('重选路径必须显式现场端口')
     if args.port and int(args.port) >= 65536: raise WaybillError('CDP 端口超出范围')
     if args.saved:
         state = json.loads(Path(args.saved).read_text(encoding='utf-8'))
@@ -418,21 +571,38 @@ async def async_cli(args):
         item['dest_exists'] = has_existing;item['dest'] = str(p)
     print(json.dumps({'store': STORE_ID, 'mode': 'confirm' if args.confirm else 'dry-run', 'output': str(output), 'port': outport, 'plan': analysis}, ensure_ascii=False, indent=2))
     if not args.confirm: return 0
-    port = args.port or (None if args.saved else probe_bhy_port())
-    if args.reselect_expired and not port: raise WaybillError('重选路径必须有现场 CDP 端口')
+    port = args.port or probe_bhy_port()
     if not port: raise WaybillError('确认下载需现场探测端口；不能用预览端口盲连')
+    from playwright.async_api import TimeoutError as PWTimeoutError, Error as PWError
     audit = []
     async with BrowserSession(port) as sess:
         for item in analysis['to_download']:
             if item.get('dest_exists') and args.resume:
                 audit.append({'status': 'skipped-existing', 'po': item['po'], 'tracking': item['tracking'], 'path': item['dest']});continue
+            rounds = 0
             try:
-                raw, info, _ = await fetch_verified_label(sess, item, retry_80007=args.reselect_expired)
+                while rounds < 3:
+                    rounds += 1
+                    if rounds > 1:
+                        await asyncio.sleep(1)
+                        try: await reload_same_page(sess)
+                        except Exception as ex:
+                            item_error = str(ex)[:150];continue
+                    try:
+                        raw, info, _ = await fetch_verified_label(sess, item, retry_80007=args.reselect_expired)
+                        break
+                    except (WaybillError, PWTimeoutError, PWError, OSError, ValueError) as ex:
+                        item_error = str(ex)[:220]
+                        if not args.reselect_expired: raise
+                        if any(x in item_error for x in ('发生变化', '不一致', '未唯一', '不再', '登录', '授权', '不再支持', '禁止', '确认下载弹窗')):
+                            raise WaybillError(item_error) from ex
+                        raw = None
+                if raw is None: raise WaybillError(item_error)
                 report = archive_pdf(output, item, raw)
-                report.update(po=item['po'], tracking=item['tracking'], service=item['company'], dest=item['dest'])
+                report.update(po=item['po'], tracking=item['tracking'], service=item['company'], dest=item['dest'], recovery_rounds=rounds)
                 audit.append(report);print(json.dumps(report, ensure_ascii=False))
-            except WaybillError as ex:
-                entry = {'status': 'failed', 'po': item['po'], 'tracking': item['tracking'], 'error': str(ex)};audit.append(entry);print(json.dumps(entry, ensure_ascii=False))
+            except Exception as ex:
+                entry = {'status': 'failed', 'po': item['po'], 'tracking': item['tracking'], 'error': str(ex)[:300], 'recovery_rounds': rounds};audit.append(entry);print(json.dumps(entry, ensure_ascii=False))
     if args.audit_note and audit:
         save_json(Path(args.audit_note), {'store': STORE_ID, 'at': now(), 'records': audit})
     return 0 if audit and all(r['status'] in ('saved', 'exists', 'skipped-existing') for r in audit) else 2
