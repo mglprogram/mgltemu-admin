@@ -391,14 +391,14 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                     put(s, row, 0, _action(0, now_i), "手工保持 0", mode)
                     continue
                 # 用户 2026-12-16：可售天数 1<=天数<=3 走原逻辑；否则（>3天或无销量数据）
-                # 直接把库存数改成「总库存 × 1.5」（每店各自的总库存，向上取整）。
-                # 注意这里不用池子比例，也不要求剩余余量。
-                td = float(members[s].get("total") or 0)
+                # 直接把库存数改成「领星总库存该尺码 total × 1.5」（向上取整）。
+                # 注意：不是仓内 total（领星可用+帕沃尔），只取领星总库存 lxTotal。
+                lx_t = float(p.get("lxTotal") or 0) if p.get("lxTotal") is not None else 0.0
                 if days is None or days > 3.0:
-                    t15 = int(math.ceil(td * 1.5)) if td > 0 else 0
+                    t15 = int(math.ceil(lx_t * 1.5)) if lx_t > 0 else 0
                     put(s, row, t15, _action(t15, now_i),
-                        "可售%s → 总库存%g×1.5 = %d（直接改库存）"
-                        % ("无" if days is None else "%.2f天" % days, td, t15),
+                        "可售%s → 领星总库存%g×1.5 = %d（直接改库存）"
+                        % ("无" if days is None else "%.2f天" % days, lx_t, t15),
                         mode)
                     continue
                 demand = float(row.get("target") or 0)
