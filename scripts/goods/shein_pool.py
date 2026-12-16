@@ -241,8 +241,8 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                 notes.append("%s≤%g天 → 不清零，保活分摊" % (eta_txt, keep_days))
             elif (cfg.get("clear_mode") or "top1_keepalive") == "top1_keepalive":
                 mode = "top1"
-                notes.append("仓内%.2f天、%s>%g天 → 清零，只保优先级最高的一家"
-                             % (days, eta_txt, keep_days))
+                notes.append("仓内%.2f天（≤%g天）、%s>%g天 → 清零，只保优先级最高的一家"
+                             % (days, float(cfg.get("clear_days") or 1.0), eta_txt, keep_days))
             else:
                 mode = "zero"
                 notes.append("仓内%.2f天、%s → 全部清零" % (days, eta_txt))
@@ -303,9 +303,22 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                     # 但某些店有禁借组/本店借不到货，自己只能发 total 件；
                     # 目标绝不能超过本店自己套规则后的仓内可用（否则挂了发不出）。
                     own_total = float(members[s].get("total") or 0)
+                    # 用户 2026-12-11：稀缺时按「店铺日销」分摊 —— 本店该码 7 天日均 ×
+                    # 当前可售天数（= pool/daily_all）就是这一波该挂的量，
+                    # 再取整并至少 1 件；最后仍被本店总库存封顶。
+                    d_s = max(0.0, _get_daily(members[s]))
+                    if d_s > 0:
+                        q_sales = int(math.ceil(d_s * max(1.0, float(days or 1.0))))
+                        if q < q_sales:
+                            q = min(q_sales, int(max(0.0, avail)))
+                            note_sales = "；按本店日销%.2f×%g天 → %d件" % (d_s, days or 1.0, q)
+                        else:
+                            note_sales = ""
+                    else:
+                        note_sales = "；本店无销量 → 只按地板"
                     q = min(q, int(own_total))
                     act = _action(q, int(members[s].get("now") or 0))
-                    note = "；".join(notes) + "；本店日均%.2f" % _get_daily(members[s])
+                    note = "；".join(notes) + "；本店日均%.2f" % d_s + note_sales
                     if q < quota.get(s, 0):
                         note += "；本店只能发%g件（池子按别店最大值）→ 压到%d" % (own_total, q)
                     put(s, members[s], q, act, note, mode)
@@ -376,6 +389,17 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                 now_i = int(row.get("now") or 0)
                 if s in pins:
                     put(s, row, 0, _action(0, now_i), "手工保持 0", mode)
+                    continue
+                # 用户 2026-12-16：可售天数 1<=天数<=3 走原逻辑；否则（>3天或无销量数据）
+                # 直接把库存数改成「总库存 × 1.5」（每店各自的总库存，向上取整）。
+                # 注意这里不用池子比例，也不要求剩余余量。
+                td = float(members[s].get("total") or 0)
+                if days is None or days > 3.0:
+                    t15 = int(math.ceil(td * 1.5)) if td > 0 else 0
+                    put(s, row, t15, _action(t15, now_i),
+                        "可售%s → 总库存%g×1.5 = %d（直接改库存）"
+                        % ("无" if days is None else "%.2f天" % days, td, t15),
+                        mode)
                     continue
                 demand = float(row.get("target") or 0)
                 # 用户 2026-11-17：库存充足时在「需求量」之上再加保底 5 件（min_buffer），
