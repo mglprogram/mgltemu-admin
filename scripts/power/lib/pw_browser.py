@@ -244,13 +244,35 @@ def ensure(port: int = PORT, url: str = HWC_URL, log=print):
 
 
 def is_logged_in(pg) -> bool:
-    """登录判定：URL 不在 login.php，且页面里没有登录表单。"""
+    """登录判定：URL 不在 login.php，且页面里没有登录表单。
+
+    ★★ 2026-12-16 修（真机：9334 实例登录失效 → 四家 SHEIN 店整批失败）：
+      原来只看「有没有登录」，**不看登录的是哪个账号**。
+      但帕沃尔一个账号只看得到自己的单：浏览器登成过期的 **豪4** 时
+      `is_logged_in` 仍回 True → 不再自动登录 → 查询恒 `cnt:0` → 整链软失败。
+      ⇒ 现在额外要求页面上的登录账号 == 应登录账号（`resolve_account()[0]`，豪2）。
+        不是就判未登录，逼 `ensure_logged_in` 重新登录。
+    """
     try:
         if "login.php" in (pg.url or ""):
             return False
         got = pg.evaluate(
             "() => !!document.querySelector('input[name=username]')")
-        return not got
+        if got:
+            return False
+        try:
+            import pw_session as _S  # noqa: PLC0415
+            need_user = str(_S.resolve_account()[0] or "")
+        except Exception:  # noqa: BLE001
+            return True                   # 拿不到期望账号 → 不额外拦
+        if not need_user:
+            return True
+        who = pg.evaluate(
+            "() => { const t=(document.body.innerText||'')"
+            ".replace(/\\s+/g,' '); const m=t.match(/您好[，,]?\\s*([^\\s(（]{1,24})/);"
+            " return m ? m[1] : ''; }")
+        who = str(who or "").strip()
+        return (not who) or (who == need_user)
     except Exception:  # noqa: BLE001
         return False
 
@@ -264,9 +286,35 @@ def ensure_logged_in(pg, log=print) -> bool:
     if not os.path.exists(acc):
         log("   [登录] [FAIL] 没有凭据文件 %s" % acc)
         return False
-    d = json.load(open(acc, encoding="utf-8"))
-    user, pwd = d["user"], d["password"]
+    # ★★ 2026-12-16 根因修复（真机：9334 SHEIN 组实例登录失效 → 4 店 sha 全部登录失败）：
+    #   `pw_account.local.json` 顶层是 **博盈通豪4**，但**密码已失效**（HTTP 实测 login 失败）；
+    #   有效账号在 `accounts["14450"] = 博盈通豪2`（实测 login OK）。
+    #   HTTP 版 `pw_session.PW` 有 `resolve_account(force_14450=True)` 会自动切到豪2，
+    #   而这里**直接读顶层** ⇒ 浏览器自动登录永远用坏掉的豪4，20 次轮询也停在登录页。
+    #   ⇒ 复用同一个 `resolve_account`（库存/发货都只认豪2），账号文件只维护一处。
+    try:
+        import pw_session as _S  # noqa: PLC0415
+        user, pwd = _S.resolve_account()
+    except Exception as ex:  # noqa: BLE001
+        log("   [登录] resolve_account 失败（%s）→ 回落文件顶层账号" % str(ex)[:80])
+        d = json.load(open(acc, encoding="utf-8"))
+        user, pwd = d["user"], d["password"]
     log("   [登录] 未登录 → 自动登录（%s）" % user)
+    # ★★ 2026-12-16：浏览器可能**还挂在错的账号**（豪4）上。此时 `goto(login.php)`
+    #   会被已登录的 cookie 弹回 user.php ⇒ 页面上根本没有用户名/密码输入框
+    #   （实测 `账号/密码没写进输入框：{'len': 0}`）。
+    #   ⇒ 先按「安全退出」清掉该会话，再进登录页。
+    #   ⚠ 这里不能调 `is_logged_in()` —— 它对「账号不对」也返回 False。
+    #     要看的是「页面上还挂着已登录的用户中心」：URL 不是 login.php 且有退出链接。
+    try:
+        _u = pg.url or ""
+        if "login.php" not in _u:
+            pg.goto("https://www.powerwarehouse.net/login.php?act=logout")
+            time.sleep(2)
+            pg.goto("https://www.powerwarehouse.net/login.php?act=login&lan=")
+            time.sleep(3)
+    except Exception:  # noqa: BLE001
+        pass
     pg.goto("https://www.powerwarehouse.net/login.php?act=login&lan=")
     time.sleep(4)
     cdp = pg.cdp_session()
