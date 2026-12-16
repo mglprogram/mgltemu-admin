@@ -391,15 +391,17 @@ def allocate(rows_by_store: dict, panel: dict, cfg: dict | None = None,
                     put(s, row, 0, _action(0, now_i), "手工保持 0", mode)
                     continue
                 # 用户 2026-12-16：可售天数 1<=天数<=3 走原逻辑；否则（>3天或无销量数据）
-                # 直接把库存数改成「最新领星总库存该尺码 × normal_ratio(默认 0.8)」（向下取整）。
-                # 注意：不是仓内 total（领星可用+帕沃尔），只取领星总库存 lxTotal。
-                lx_t = float(p.get("lxTotal") or 0) if p.get("lxTotal") is not None else 0.0
+                # 直接把库存数改成「最新两个库存源的合并总库存 × normal_ratio(默认 0.8)」（向下取整）。
+                # 用户 2026-12-16：面板「总库存」列（红框）= 领星恒信可用 + 帕沃尔加州3 + 帕沃尔 Kansas，
+                # 即本款该码最新的仓内总库存 total（不是领星那一家 lxTotal）。102105-3BHL 里
+                # 领星为 0、帕沃尔有货的 S/L/XXL 必须按合并总库存算，不能清零。
+                tot_t = float((members[s].get("total") or p.get("total") or 0))
                 ratio = float(cfg.get("normal_ratio") or 0.8)
                 if days is None or days > 3.0:
-                    t = int(math.floor(lx_t * ratio)) if lx_t > 0 else 0
+                    t = int(math.floor(tot_t * ratio)) if tot_t > 0 else 0
                     put(s, row, t, _action(t, now_i),
-                        "可售%s → 领星总库存%g×%g%% = %d（直接改库存）"
-                        % ("无" if days is None else "%.2f天" % days, lx_t,
+                        "可售%s → 总库存%g×%g%% = %d（直接改库存）"
+                        % ("无" if days is None else "%.2f天" % days, tot_t,
                            ratio * 100, t),
                         mode)
                     continue
