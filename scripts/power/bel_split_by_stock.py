@@ -865,26 +865,23 @@ def allocate(orders: list, pw_idx: dict, lx_idx: dict, prefer: str = "HX",
                     o["matched_key"] = rk
                     o["matched_by"] = matched
             # 落到下面的 A/B 拆仓（不 continue）
-        # ★ 2026-11-12 用户令：「BHY 和 BEL 的 YOGA-4SetA 所有尺码开了预售，
-        #   加一个放预售订单的 sheet-D」；追问确认：「今天的预售单我已经发走了，**从明天出现的
-        #   预售款收录到预售 sheet 中**」；随后「203311-4SetA 删除收录」。
-        #   ★ 2026-11-23：同样**有货就发**，没货才进 D 组。
-        if _presale7_hit and not _has_stock:
+        # ★★ 2026-12-16 用户令（推翻 11-23 的「有货就发」）：
+        #   「撤销 7天预售已买面单 sheet 的做法，**以后 7 天预售的 sheet 禁止买面单**」；
+        #   追问确认口径：「**所有 7 天预售单都不买面单 / 不发货**」。
+        #   ⇒ 7 天预售单**一律**进 PRESALE 组（不再因"有货"落到 HX/PW 拆仓）：
+        #     它们不进发货组 ⇒ 不会买面单、不会下单；缺货也只是等补货。
+        #   15 天预售（PRESALE15）保持原样（用户本次只点名 7 天预售）。
+        if _presale7_hit:
             for o, k, q, rk, matched in lines:
                 rec = dict(o, key=k)
                 if matched:
                     rec["matched_key"] = rk
                     rec["matched_by"] = matched
-                rec["why"] = "预售款（已开预售：%s）→ D 组等补货，本批不发" % presale_desc()
+                rec["why"] = ("7天预售款（已开预售：%s）→ 预售组，本批不发、不买面单"
+                              % presale_desc())
                 rec["wh"] = ""
                 out["PRESALE"].append(rec)
             continue
-        if _presale7_hit and _has_stock:
-            for o, k, q, rk, matched in lines:
-                if matched:
-                    o["matched_key"] = rk
-                    o["matched_by"] = matched
-            # 落到下面的 A/B 拆仓（不 continue）
 
         # ★ 2026-11-06 用户改口径：「优先恒信可用库存，其次再是帕沃尔仓库存」。
         #   默认 prefer="HX" ⇒ 先恒信、后帕沃尔；prefer="PW" 保留旧顺序。

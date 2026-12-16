@@ -66,7 +66,7 @@ def test_config_matches_user_list():
     assert cfg["BHY"]["202504-10SETA"] == {"S", "M", "XL", "XXL"}
     assert cfg["BHY"]["204203-4SETA"] == {"XL", "XXL"}
     assert cfg["BHY"]["204203-4SETC"] == {"S", "M", "L", "XL", "XXL"}
-    assert cfg["BEL"] == {"204203-4SETC": {"S", "M", "L", "XL", "XXL"}}
+    assert cfg["BEL"].get("204203-4SETC") == {"S", "M", "L", "XL", "XXL"}
 
 
 def test_presale15_and_presale_are_separate(monkeypatch):

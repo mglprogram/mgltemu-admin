@@ -674,8 +674,7 @@ def _pct_cols():
     return {"帕沃尔仓": {"qty": 0, "orders": 0}, "恒信仓": {"qty": 0, "orders": 0}}
 
 
-def group_sheets(rows: list, split: dict, store: str, timeout_rows: list | None = None,
-                 label_ords: set | None = None) -> dict:
+def group_sheets(rows: list, split: dict, store: str, timeout_rows: list | None = None) -> dict:
     """★ 2026-11-10 用户令（贴图定稿）：每店一张表 → sheet 名 = `<店> 恒信仓` / `<店> 帕沃尔仓`
     / `<店> 缺货` / `失败订单`。
 
@@ -828,44 +827,6 @@ def group_sheets(rows: list, split: dict, store: str, timeout_rows: list | None 
                           "件数": sum(int(r.get("件数") or 0) for r in keep)},
                 "side": "timeout",
             }
-    # ★★ 2026-12-16 用户令：「没有分配到库存的订单不允许买面单；
-    #   7天预售如果买了面单，必须单独加一张对应的「7天预售已买面单」sheet」。
-    #   口径：从**已分到库存的发货组**（HX/PW）里挑出「是 7 天预售款」且「当天确实买了面单」
-    #   的单 —— 这正是"有库存才买面单"的那部分预售单，单独成表给人核对。
-    #   PRESALE（没分到库存、没买面单）组里的单绝不进这张表。
-    if label_ords:
-        try:
-            import bel_split_by_stock as _B  # noqa: PLC0415
-            _pre_rows = []
-            for sd in ("HX", "PW"):
-                for r in (g.get(sd) or []):
-                    po = str(r.get("ord") or "")
-                    if po in label_ords and _B.is_presale(r.get("sku") or "", store):
-                        _pre_rows.append({
-                            "参考单号": po,
-                            "平台SKU": r.get("sku") or "",
-                            "店铺": str(store or "").upper(),
-                            "发货组": "恒信" if sd == "HX" else "帕沃尔",
-                            "件数": int(r.get("qty") or 1),
-                        })
-            if _pre_rows:
-                # 去重（同单多行只留一行，件数累加）
-                _merged = {}
-                for r in _pre_rows:
-                    k = (r["参考单号"], r["平台SKU"])
-                    if k in _merged:
-                        _merged[k]["件数"] += r["件数"]
-                    else:
-                        _merged[k] = r
-                _pre_rows = sorted(_merged.values(), key=lambda x: (x["平台SKU"], x["参考单号"]))
-                out["%s 7天预售已买面单" % store] = {
-                    "rows": _pre_rows,
-                    "total": {"参考单号": "合计", "平台SKU": "%d 单" % len(_pre_rows),
-                              "件数": sum(r["件数"] for r in _pre_rows)},
-                    "side": "PRESALE_LABELED",
-                }
-        except Exception:  # noqa: BLE001
-            pass
     return out
 
 
@@ -901,8 +862,7 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
     PW_EXTRA = ["仓库"]           # 帕沃尔仓多一列：加州3仓 / kansas仓
     PW_EXTRA_WIDTH = [14]
     WH_FILL = {"HX": "DDEBF7", "PW": "E2EFDA", "MISS": "FCE4E4", "PRESALE": "FFF2CC",
-               "PRESALE15": "FDE9D9", "timeout": "FFD9D9", "HOLD_SKU": "E4DFEC",
-               "PRESALE_LABELED": "FFF2CC"}
+               "PRESALE15": "FDE9D9", "timeout": "FFD9D9", "HOLD_SKU": "E4DFEC"}
     # ★ 2026-12-04：「即将超时」sheet 的列（要让人工一眼看出"还剩几小时、哪个单"）。
     #   顺序按处理优先级：单号 → 状态 → 截止时间 → 剩余 → 级别。
     TIMEOUT_COLS = ["参考单号", "平台SKU", "状态", "截止时间", "剩余小时", "级别"]
@@ -910,9 +870,7 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
     # ★ 2026-12-09：「不发货SKU」sheet 的列（单号 → SKU → 店铺 → 件数 → 原因）。
     HOLD_COLS = ["参考单号", "平台SKU", "店铺", "件数", "拆仓原因"]
     HOLD_WIDTH = [26, 26, 14, 8, 46]
-    # ★ 2026-12-16：「7天预售已买面单」sheet 的列。
-    PRELABEL_COLS = ["参考单号", "平台SKU", "店铺", "发货组", "件数"]
-    PRELABEL_WIDTH = [26, 26, 12, 12, 8]
+
 
     hdr_fill = PatternFill("solid", fgColor="1F4E79")
     hdr_font = Font(color="FFFFFF", bold=True, size=11)
@@ -926,8 +884,6 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
         order.append("%s 预售" % store)      # D 组（2026-11-12 用户令；2026-11-19 起按面板判）
     if has_presale15(store):
         order.append("%s 15天预售" % store)  # ★ 2026-11-19 用户令：15 天预售单独一张
-    if "%s 7天预售已买面单" % store in sheets:
-        order.append("%s 7天预售已买面单" % store)  # ★ 2026-12-16 用户令
     # ★ 2026-12-09 用户令：不发货 SKU 单独一张 sheet（标记店铺），紧跟预售之后
     if "%s 不发货SKU" % store in sheets:
         order.append("%s 不发货SKU" % store)
@@ -962,10 +918,6 @@ def write_xlsx(store: str, sheets: dict, out: str) -> str:
             if blk.get("side") == "HOLD_SKU":
                 cols = list(HOLD_COLS)
                 widths = list(HOLD_WIDTH)
-            # ★ 2026-12-16：「7天预售已买面单」有自己的列
-            if blk.get("side") == "PRESALE_LABELED":
-                cols = list(PRELABEL_COLS)
-                widths = list(PRELABEL_WIDTH)
         ws.append(cols)
         for c in range(1, len(cols) + 1):
             cell = ws.cell(row=1, column=c)
@@ -1066,30 +1018,6 @@ def main() -> int:
     hx_count = _load(a.hx_count_check, {}) if a.hx_count_check else None
     hx_ship_res = _load(a.hx_ship_res, {}) if a.hx_ship_res else None
 
-    # ★ 2026-12-16：「7天预售已买面单」sheet 要用当天**真实买面单**的单号交叉核对。
-    #   产物在 fulfill/<店>/shein_label_<店>.json（TEMU/页面版）和 buylabel_api_*.json（接口版）。
-    #   合并所有「已购」单号；没有产物就给空集 ⇒ 不出该 sheet（绝不误标）。
-    label_ords: set = set()
-    try:
-        _fd = os.path.dirname(os.path.abspath(a.split))       # fulfill/<店>/
-        for _fn in os.listdir(_fd):
-            if not (_fn.startswith("shein_label_") or _fn.startswith("buylabel_api_")):
-                continue
-            if not _fn.endswith(".json"):
-                continue
-            _d = _load(os.path.join(_fd, _fn), {}) or {}
-            _rows = _d.get("rows") or []
-            for _r in _rows:
-                _po = str(_r.get("order_no") or _r.get("po") or "").strip()
-                if _po:
-                    label_ords.add(_po)
-            for _r in (_d.get("results") or []):
-                _po = str(_r.get("po") or "").strip()
-                if _po and _r.get("ok"):
-                    label_ords.add(_po)
-    except Exception:  # noqa: BLE001
-        pass
-
     # ★ 2026-12-04：SHEIN 店「即将发货超时取消」——现抓，失败不影响出表。
     timeout_rows = []
     if not getattr(a, "no_timeout_sheet", False):
@@ -1104,7 +1032,7 @@ def main() -> int:
                    hx_ship_res=hx_ship_res)
     # ★ 2026-11-10：三个仓 sheet（<店> 恒信仓 / <店> 帕沃尔仓 / <店> 缺货）+ 失败订单
     sheets.update(group_sheets(sheets.get("失败订单") or [], split, a.store,
-                               timeout_rows=timeout_rows, label_ords=label_ords))
+                               timeout_rows=timeout_rows))
     out = a.out or os.path.join(_HERE, "out", time.strftime("%Y-%m-%d"),
                                 "%s_缺货与失败订单_%s.xlsx"
                                 % (a.store, time.strftime("%Y%m%d")))
