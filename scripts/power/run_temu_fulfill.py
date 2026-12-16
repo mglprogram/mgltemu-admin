@@ -1697,6 +1697,45 @@ def _label_batch(ctx: dict, ords: list, warehouse: str, carriers: str,
         return {"tag": tag, "orders": len(ords), "warehouse": warehouse,
                 "mode": "skip-shein"}
 
+    # ★★ 2026-12-16 用户令（固化发货总链）：
+    #   「7天-15天-缺货-都不买面单，不发货」
+    #   拆仓已把这些单挡在发货组外（HX/PW）——这里是**第二道兜底**：
+    #   万一有人传进来（旧 split / 手工指定 / 未来谁改回拆仓），买面单前按 SKU
+    #   再核一遍：命中 7天预售 或 15天预售 的单直接剔除，不买东西。
+    ords = list(ords or [])
+    try:
+        import bel_split_by_stock as _BS  # noqa: PLC0415
+        _sp = ctx.get("split_json") or ""
+        if not _sp:
+            _sp = os.path.join(ctx.get("out_dir") or "", "split.json")
+        _all = {}
+        if _sp and os.path.exists(_sp):
+            _sd = _read_json(_sp) or {}
+            for _g in ("HX", "PW", "PRESALE", "PRESALE15", "MISS"):
+                for _r in (_sd.get("groups") or {}).get(_g) or []:
+                    _po = str(_r.get("ord") or "")
+                    if _po:
+                        _all.setdefault(_po, set()).add(str(_r.get("sku") or ""))
+        _kept, _dropped = [], []
+        for _po in ords:
+            _skus = _all.get(str(_po)) or set()
+            if any(_BS.is_presale(s, ctx.get("store") or "")
+                   or _BS.is_presale15(s, ctx.get("store") or "") for s in _skus):
+                _dropped.append(_po)
+            else:
+                _kept.append(_po)
+        if _dropped:
+            log("   [禁止买面单] 剔除了 %d 单（7天/15天预售）：%s%s"
+                % (len(_dropped), ", ".join(_dropped[:6]),
+                   " …" if len(_dropped) > 6 else ""))
+        ords = _kept
+    except Exception as _ex:  # noqa: BLE001
+        log("   [warn] 预售禁买面单校验异常（%s）→ 仍用原列表" % str(_ex)[:80])
+    if not ords:
+        return {"tag": tag, "orders": 0, "warehouse": warehouse,
+                "mode": "skip-presale"}
+
+
     # ★ 2026-11-24 定稿：接口版已**真机多次下单成功**（SwiftX / SpeedX / GOFO / UPS），
     #   goods 明细由订单列表接口 `recentOrderList` 批量取到（不再需要人工点在线下单页）
     #   ⇒ **默认走接口版**；`TEMU_LABEL_VIA_API=0` 回退点击版。

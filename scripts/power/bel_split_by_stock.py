@@ -844,33 +844,24 @@ def allocate(orders: list, pw_idx: dict, lx_idx: dict, prefer: str = "HX",
             is_presale(o.get("sku") or "", store) for o, _k, _q, _rk, _m in lines)
         _has_stock = _stock_ok() if (_presale_hit or _presale7_hit) else False
 
-        # ★ 2026-11-19 用户令：「已开 15 天预售款号-尺码数据库」（config/temu_presale_15d.json）
-        #   ⇒ 15 天预售**单列一组** PRESALE15：等货时间比 7 天更久，发货优先级不同，
-        #     在汇总表里要单独一张 sheet，不能和 7 天预售混。
-        #   ★ 2026-11-23：**有货就发**（见上），只有真没货才落这一组。
-        if _presale_hit and not _has_stock:
+        # ★★ 2026-12-16 用户令（最终固化）：
+        #   「7天-15天-缺货-都不买面单，不发货；固化发货总链」。
+        #   ⇒ 这两类预售单**不再因"有货"落到 HX/PW**：一律进各自预售组，不买面单、不下单。
+        #     · 15 天预售 → PRESALE15
+        #     · 7 天预售  → PRESALE
+        #   （此前 11-23 的「有货就发」口径已被 12-16 推翻，别再改回去。）
+        #   ⚠ 两者顺序：先判 15 天，再判 7 天（同款同时命中时按 15 天走）。
+        if _presale_hit:
             for o, k, q, rk, matched in lines:
                 rec = dict(o, key=k)
                 if matched:
                     rec["matched_key"] = rk
                     rec["matched_by"] = matched
-                rec["why"] = ("15 天预售款（长时效预售：%s）→ 15天预售组等补货，本批不发"
+                rec["why"] = ("15 天预售款（长时效预售：%s）→ 15天预售组，本批不发、不买面单"
                               % presale15_desc(store))
                 rec["wh"] = ""
                 out["PRESALE15"].append(rec)
             continue
-        if _presale_hit and _has_stock:
-            for o, k, q, rk, matched in lines:
-                if matched:
-                    o["matched_key"] = rk
-                    o["matched_by"] = matched
-            # 落到下面的 A/B 拆仓（不 continue）
-        # ★★ 2026-12-16 用户令（推翻 11-23 的「有货就发」）：
-        #   「撤销 7天预售已买面单 sheet 的做法，**以后 7 天预售的 sheet 禁止买面单**」；
-        #   追问确认口径：「**所有 7 天预售单都不买面单 / 不发货**」。
-        #   ⇒ 7 天预售单**一律**进 PRESALE 组（不再因"有货"落到 HX/PW 拆仓）：
-        #     它们不进发货组 ⇒ 不会买面单、不会下单；缺货也只是等补货。
-        #   15 天预售（PRESALE15）保持原样（用户本次只点名 7 天预售）。
         if _presale7_hit:
             for o, k, q, rk, matched in lines:
                 rec = dict(o, key=k)
