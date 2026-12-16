@@ -62,11 +62,14 @@ def test_unnamed_sizes_are_not(key, store):
 
 def test_config_matches_user_list():
     cfg = B.load_presale15(force=True)
-    assert set(cfg) == {"BHY", "BEL"}
+    assert set(cfg) == {"BHY", "BEL", "KINGLAMANSPORT"}
     assert cfg["BHY"]["202504-10SETA"] == {"S", "M", "XL", "XXL"}
     assert cfg["BHY"]["204203-4SETA"] == {"XL", "XXL"}
     assert cfg["BHY"]["204203-4SETC"] == {"S", "M", "L", "XL", "XXL"}
+    assert cfg["BHY"]["H103903-2B"] == {"XL", "XXL"}
     assert cfg["BEL"].get("204203-4SETC") == {"S", "M", "L", "XL", "XXL"}
+    assert cfg["BEL"]["H103903-6B"] == {"XL", "XXL"}
+    assert cfg["KINGLAMANSPORT"]["1040-5SETA"] == {"S", "M", "L", "XL", "XXL"}
 
 
 def test_presale15_and_presale_are_separate(monkeypatch):
