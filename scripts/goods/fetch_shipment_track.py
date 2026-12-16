@@ -555,6 +555,23 @@ def expand_lehang_ref(ref: str) -> list[str]:
     return out
 
 
+# ★ 2026-12-16：OMS 单号写错/被取消时的箱唛别名。
+#   用户会在 remark 里写「箱唛贴的是这个入库单 IB…（被不小心取消了）」，
+#   此时真正的货代轨迹挂在那个别名单号下，必须用别名查，否则轨迹全空。
+ALIAS_IN_REMARK_RE = re.compile(r"箱唛.{0,20}?(IB\d{9,}[A-Z0-9]*)")
+
+
+def track_no_of(d: dict) -> str:
+    """这票**实际该拿去查货代轨迹的单号**。
+
+    默认用入库单号本身；remark 里写了「箱唛贴的是 IBxxxxx」时用那个别名
+    （2026-12-16 实例：IB106261210RS 的箱唛贴的是 IB106261209RX，后者被误取消）。
+    """
+    no = str(d.get("inboundOrderNo") or "")
+    m = ALIAS_IN_REMARK_RE.search(str(d.get("remark") or ""))
+    return m.group(1) if m else no
+
+
 def fetch_track(no: str, api: str = TRACK_API) -> dict:
     """查一票的轨迹。`api` 选货代：恒信（LM739）或乐航（帕沃尔那批）。
 
@@ -622,7 +639,15 @@ def excel_samples() -> dict[str, dict]:
 # --------------------------------------------------------------------------- 拼装
 def channel_of(remark: str) -> str:
     r = (remark or "").strip()
-    return r if r in ("以星", "盐田", "美森") else ""
+    if r in ("以星", "盐田", "美森"):
+        return r
+    # ★ 2026-12-16：remark 带括号补充说明时也要认渠道，例如
+    #   「以星（箱唛贴的是这个入库单 IB…，被不小心取消了）」——
+    #   只认整串相等会把这票渠道判成「未知」，到港后按未知渠道推上架日。
+    for k in ("以星", "美森", "盐田"):
+        if r.startswith(k):
+            return k
+    return ""
 
 
 def build_lead_stats(rows: list[dict], excel: dict[str, dict]) -> dict:
@@ -813,6 +838,8 @@ def build_row(d: dict, track: dict, excel_row: dict | None, lead: dict) -> dict:
         "arriveSource": arrive_src,
         # 预报被「更新的查验节点」作废：页面清空到港日，提示等新船期（2026-11-19 用户口径）
         "arriveVoided": bool(voided),
+        # 箱唛别名（remark 里标注的真实查件单号，2026-12-16）：页面展示 + 外链查件用
+        "trackNo": track_no_of(d),
         # ---- 产品
         "skus": skus,
         "skuCount": len(skus),
@@ -832,7 +859,9 @@ def build_row(d: dict, track: dict, excel_row: dict | None, lead: dict) -> dict:
             "traceSource": "恒信" if track.get("ok") else "",
         },
         # 这一票所属账号的货代查件直链（恒信查不到时，页面上直接给入口）
-        "trackUrl": TRACK_PAGE.get(account, "").replace("{no}", urllib.parse.quote(no)) if account else "",
+        # ★ 2026-12-16：用实际查件单号（别名），否则点了跳转还是查不到
+        "trackUrl": TRACK_PAGE.get(account, "").replace(
+            "{no}", urllib.parse.quote(track_no_of(d))) if account else "",
         # ---- 预测
         "leadDays": lead_days,
         "predictedShelf": predicted.isoformat() if predicted else "",
@@ -1365,12 +1394,19 @@ def main() -> int:
                   for d in raw}
     else:
         # 恒信只覆盖 LM739（ZOO 美西）；帕沃尔那批查了必然全空，白打 68 次请求
+        # ★ 2026-12-16：按「实际查件单号」查（remark 里写箱唛别名时用别名），
+        #   但结果仍以 OMS 入库单号为键存，页面主键不变。
         nos = [str(d["inboundOrderNo"]) for d in raw
                if (d.get("_account") or TRACK_ACCOUNT) == TRACK_ACCOUNT]
+        alias_of = {str(d["inboundOrderNo"]): track_no_of(d) for d in raw}
+        aliases = {k: v for k, v in alias_of.items() if k != v}
+        if aliases:
+            log(f"  箱唛别名 {len(aliases)} 票：" + " ".join(f"{k}→{v}" for k, v in aliases.items()))
+        to_query = [alias_of[no] for no in nos]
         skipped = len(raw) - len(nos)
         done = 0
         with ThreadPoolExecutor(max_workers=6) as pool:
-            for no, tr in zip(nos, pool.map(fetch_track, nos)):
+            for no, tr in zip(nos, pool.map(fetch_track, to_query)):
                 tracks[no] = tr
                 done += 1
                 if done % 50 == 0:

@@ -231,12 +231,23 @@
                 {{ row.inboundNo }}
               </div>
             </template>
-            <span
-              v-else
-              class="sh-mono sh-copyable"
-              :title="`双击复制恒信入库单号：${row.inboundNo}`"
-              @dblclick.stop="copyNo(row.inboundNo, '恒信入库单号')"
-            >{{ row.inboundNo }}</span>
+            <template v-else>
+              <span
+                class="sh-mono sh-copyable"
+                :title="`双击复制恒信入库单号：${row.inboundNo}`"
+                @dblclick.stop="copyNo(row.inboundNo, '恒信入库单号')"
+              >{{ row.inboundNo }}</span>
+              <!-- ★ 2026-12-16：箱唛别名（remark 标注「箱唛贴的是 IBxxxx」）——
+                   原入库单被误取消，真实轨迹/查件都挂在这个别名下，单独一行显示并提示 -->
+              <div
+                v-if="row.trackNo && row.trackNo !== row.inboundNo"
+                class="sh-dim sh-tiny sh-copyable"
+                :title="`箱唛贴的是这个单号（原单被误取消），轨迹按它查；双击复制：${row.trackNo}`"
+                @dblclick.stop="copyNo(row.trackNo, '箱唛别名')"
+              >
+                箱唛 {{ row.trackNo }}
+              </div>
+            </template>
           </template>
         </el-table-column>
         <el-table-column label="OMS" width="84" align="center" fixed>
@@ -857,9 +868,10 @@
   const HENGXIN_TRACK = (no: string) =>
     `http://hengxe.nextsls.com/tracking/app#/tracking?numbers=${encodeURIComponent(no)}`;
 
-  /** 「查最新轨迹」实际拿去查的那个号：乐航号 > 入库单号 */
+  /** 「查最新轨迹」实际拿去查的那个号：乐航号 > 箱唛别名(trackNo) > 入库单号 */
   function traceNoOf(row: unknown): string {
-    return lhNo(row) || (row as ShipmentRow).inboundNo;
+    const r = row as ShipmentRow;
+    return lhNo(r) || r.trackNo || r.inboundNo;
   }
 
   /**
@@ -876,7 +888,7 @@
     const r = row as ShipmentRow;
     const lh = lhNo(r);
     if (lh) return LEHANG_TRACK(lh);
-    if (/^IB/i.test(String(r.inboundNo || ""))) return r.trackUrl || HENGXIN_TRACK(r.inboundNo);
+    if (/^IB/i.test(String(r.inboundNo || ""))) return r.trackUrl || HENGXIN_TRACK(r.trackNo || r.inboundNo);
     if (r.source === "帕沃尔头程") return r.trackUrl || "";
     return r.trackUrl || "";
   }

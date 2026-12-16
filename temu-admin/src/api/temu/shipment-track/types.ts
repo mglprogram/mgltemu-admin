@@ -124,6 +124,13 @@ export interface ShipmentRow {
    */
   arriveVoided?: boolean;
 
+  /**
+   * 实际查件单号（2026-12-16）：默认等于 inboundNo；
+   * 若 OMS remark 标注「箱唛贴的是 IBxxxx（原单被误取消）」，则为那个别名。
+   * 查最新轨迹的外链用这个号。
+   */
+  trackNo?: string;
+
   skus: ShipmentSku[];
   skuCount: number;
   totalQty: number;

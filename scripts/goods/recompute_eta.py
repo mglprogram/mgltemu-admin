@@ -125,6 +125,26 @@ def _src_of(row: dict, kind: str) -> str:
     return base if kind == "track" else "%s-forecast" % base
 
 
+def refresh_channel(doc: dict) -> list[dict]:
+    """用行里的 remark 重算渠道（2026-12-16：带括号补充说明的 remark 以前判成未知）。
+
+    只改 channel / channelText；预测日由后续 recompute 按新渠道重算。
+    """
+    import fetch_shipment_track as FST
+
+    touched = []
+    for r in doc.get("rows") or []:
+        new = FST.channel_of(r.get("remark") or "")
+        old = str(r.get("channel") or "")
+        if new and new != old:
+            r["channel"] = new
+            r["channelText"] = FST.CHANNEL_LABEL.get(new, new)
+            r["predictedShelf"] = ""     # 让 recompute 用新渠道重算
+            r["predictedBasis"] = ""
+            touched.append({"no": r.get("inboundNo"), "old": old, "new": new})
+    return touched
+
+
 def recompute(doc: dict, cfg: dict, today: date) -> tuple[list[dict], dict]:
     """就地改 rows，返回 ([{no, channel, arrive, old, new, basis, days}], 送仓样本统计)。
 
@@ -192,11 +212,18 @@ def main() -> int:
     ap.add_argument("--limit-print", type=int, default=12)
     ap.add_argument("--refresh-arrive", action="store_true",
                     help="先用快照里的轨迹重算到港日/预报作废标记（不重新抓数）")
+    ap.add_argument("--refresh-channel", action="store_true",
+                    help="用 remark 重算渠道（带括号的 remark 以前判成未知）")
     a = ap.parse_args()
 
     doc = json.loads(PUBLIC_JSON.read_text(encoding="utf-8"))
     cfg = HE.load_config()
     today = date.today()
+    channel_changed = refresh_channel(doc) if a.refresh_channel else []
+    if channel_changed:
+        print("渠道重算：%d 行：%s"
+              % (len(channel_changed),
+                 " ".join(f"{c['no']} {c['old'] or '未知'}→{c['new']}" for c in channel_changed[:8])))
     arrive_changed = refresh_arrive(doc) if a.refresh_arrive else []
     if a.refresh_arrive:
         print("到港重算：%d 行（其中作废 %d 行）"
@@ -226,7 +253,7 @@ def main() -> int:
         print("  … 另有 %d 行" % (len(ch_out) - a.limit_print))
 
     if a.apply:
-        if not ch_out and not arrive_changed:
+        if not ch_out and not arrive_changed and not channel_changed:
             print("没有变化，不写文件")
             return 0
         doc["pwLead"] = stats
