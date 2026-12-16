@@ -1846,11 +1846,46 @@ def _label_batch_click(ctx: dict, ords: list, warehouse: str, carriers: str,
 
 
 def step_label_pw(ctx: dict, log=print) -> dict:
-    """帕沃尔那份：按仓分两批买面单（物流商 6 家，不含燕文）。"""
+    """帕沃尔那份：按仓分两批买面单（物流商 6 家，不含燕文）。
+
+    ★★ 2026-12-16 根因修复（真机 BHY：`H103903-2B-M` 明明恒信可用 0、被正确判进
+      `PRESALE`，**却还是买了 11 张 TEMU 面单**）：
+      这里的筛选原来是「**黑名单**」——只排除 PW/HX/MISS 三个 key，剩下的只要是
+      `ctx["files"]` 里的条目就当成「一个帕沃尔仓」去买面单。
+      而 `_write_group_txt` 还会写 `PRESALE`（预售）、`PRESALE15`、`HOLD_SKU`
+      （不发货 SKU）等组 ⇒ 这些本该「不下单、不买面单」的单全被顺带买了。
+      实测产物：`label_pw.out.by_warehouse = {"PRESALE": 11, ...}`，并写出
+      `buylabel_api_pw_PRESALE.json`（apply=true，11 单真花钱出了号）。
+      ⇒ 改成**白名单**：只认「帕沃尔真实发货仓」的 key（`pw_加州3.txt` / `pw_kansas.txt`
+        对应的仓名，来自 `PW_SHIP_WH`），其余一律不碰。预售/缺货/不发货组永远不买。
+    """
     # ★ 仓名与文件都来自 split 结果（见 _write_group_txt 注释）：
     #   BEL=加州3仓 / BHY=加州三仓，写死任意一个另一个店就 no-option。
+    # ★ 白名单：只买帕沃尔真正要发的仓（加州3仓 / kansas仓）。
+    #   ⚠ 不能再用「排除 PW/HX/MISS」的黑名单 —— 会被 PRESALE/PRESALE15/HOLD_SKU 漏进来。
+    _pw_wh = set()
+    try:
+        import bel_split_by_stock as _bs  # noqa: PLC0415
+        _pw_wh = {str(w) for w in getattr(_bs, "PW_SHIP_WH", ()) if w}
+    except Exception:  # noqa: BLE001
+        pass
+    if not _pw_wh:
+        _pw_wh = {"加州3仓", "kansas仓"}
+    # 页面/文件里的仓名写法可能带「三」或不带「仓」，统一按规范化名比对
+    def _norm_wh(x: str) -> str:
+        s = str(x or "").replace(" ", "")
+        if "kansas" in s.lower():
+            return "kansas仓"
+        if "加州" in s and ("三" in s or "3" in s):
+            return "加州3仓"
+        return s
+    _pw_wh_norm = {_norm_wh(w) for w in _pw_wh}
     runners = [(k, v) for k, v in (ctx.get("files") or {}).items()
-               if k not in ("PW", "HX", "MISS")]
+               if _norm_wh(k) in _pw_wh_norm]
+    skipped = [k for k in (ctx.get("files") or {})
+               if _norm_wh(k) not in _pw_wh_norm]
+    if skipped:
+        log("   [label_pw] 跳过非发货组（不买面单）：%s" % "、".join(sorted(skipped)))
     done = {}
     for wh, f in runners:
         ords = _ords(f) if f else []
