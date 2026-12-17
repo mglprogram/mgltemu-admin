@@ -6,6 +6,7 @@ REM TEMU-SHEIN-Stock-Sync : SHEIN stock pipeline, runs 10:30 / 14:30 / 17:30 dai
 REM
 REM 2026-11-14 : switched to the POOL version
 REM   scripts\goods\run_shein_pool.py = refresh -> plan(per store) -> alloc(pool) -> apply -> report
+REM 2026-12-17: production switched to strategy v34 (old path outside D range + V3.4 1<=D<=3 overlay).
 REM Rules (user 2026-11-14):
 REM   - pool domain by style prefix: "3" (kids) = BE only; "1"/"2" = BD/BAN/BS by sales share
 REM   - days-left <= 1 no longer wipes every store:
@@ -43,7 +44,7 @@ set "PYTHONIOENCODING=utf-8"
 echo [START] %DATE% %TIME% >> "%LOG%"
 echo ---- pool alloc (BD+BAN+BS) ---- >> "%LOG%"
 
-%PY% "%WORKDIR%\scripts\goods\run_shein_pool.py" --stores BD,BAN,BS,BE --policy v2 --store-daily auto --export api --apply --push >> "%LOG%" 2>&1
+%PY% "%WORKDIR%\scripts\goods\run_shein_pool.py" --stores BD,BAN,BS,BE --policy v2 --store-daily auto --export api --strategy v34 --apply --push >> "%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
 
 echo [END] %DATE% %TIME% exit=%RC% >> "%LOG%"

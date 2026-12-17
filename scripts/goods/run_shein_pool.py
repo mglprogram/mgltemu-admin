@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 import time
 from collections import defaultdict
@@ -88,6 +89,132 @@ def write_xlsx(acts: list, pool_rows: list, path: Path) -> Path:
     return path
 
 
+def _v34_link_targets(rr: dict) -> dict:
+    """把 V3.4 的店铺级目标 q 拆到该店同码的多条链接（共享一个店铺配额）。"""
+    links = [l for l in (rr.get("links") or []) if not l.get("skip") and not l.get("downlisted")]
+    if not links:
+        return {}
+    q = rr.get("target")
+    if q is None:
+        return {}
+    q = max(0, int(q))
+    if len(links) == 1:
+        return {links[0]["seller"]: q}
+    # 多链接：强制 zero 的链接 0；其余按现量比例最大余数法，权重全 0 则给排序第一的链接
+    active = [l for l in links if not l.get("forced_zero")]
+    out = {l["seller"]: 0 for l in links}
+    if not active or q <= 0:
+        return out
+    if len(active) == 1:
+        out[active[0]["seller"]] = q
+        return out
+    nows = {l["seller"]: max(0, int(l.get("now") or 0)) for l in active}
+    total_now = sum(nows.values())
+    if total_now <= 0:
+        out[sorted(active, key=lambda l: l["seller"])[0]["seller"]] = q
+        return out
+    raw = {s: q * nows[s] / total_now for s in nows}
+    for s in nows:
+        out[s] = int(math.floor(raw[s]))
+    rem = q - sum(out[s] for s in nows)
+    for s in sorted(nows, key=lambda x: (-(raw[x] - math.floor(raw[x])), x))[:max(0, rem)]:
+        out[s] += 1
+    return out
+
+
+def apply_v34_overlay(acts: list, key_results: dict, verbose: bool = True) -> list:
+    """把 V3.4 的 Key 结果合并进旧计划行。
+
+    · store_demand / trim_only：V3.4 目标覆盖旧目标（含旧计划漏掉的零销量行）
+    · stockout / forced_zero：目标 0（hold/pin0 依然强制零）
+    · blocked：只读离线认定的数据缺失 → 撤掉旧动作，target=now/不动，不写库
+    · out_of_range / skip_only：保留旧路径结果（skip/下架仍不写）
+    """
+    idx = {}
+    for st, a in enumerate(acts):
+        k = a.get("key") or sync.norm_key(a.get("seller") or "")
+        a["key"] = tuple(k) if k else None
+        idx[(a["store"], a.get("seller"))] = a
+    seen = set(idx)
+    changed = 0
+    for x in acts:
+        k = x.get("key")
+        res = key_results.get(tuple(k)) if k else None
+        if not res:
+            continue
+        mode = res.get("mode")
+        rr = (res.get("rows") or {}).get(x["store"])
+        if not rr:
+            continue
+        if mode in ("store_demand", "trim_only"):
+            tmap = _v34_link_targets(rr)
+            if x["seller"] not in tmap:
+                continue
+            tgt = int(tmap[x["seller"]])
+            now_v = int((next((l for l in rr.get("links") or [] if l["seller"] == x["seller"]), {}) or {}).get("now") or x["now"])
+            x.update(now=now_v, target=tgt, action=pool._action(tgt, now_v),
+                     mode="v34_" + mode,
+                     note="V3.4 %s：%s；P=%s D=%s B=%s F=%s L=%s d=%s" % (
+                         mode, res.get("reason"), res.get("P"),
+                         ("%.4f" % res["D"]) if res.get("D") is not None else "-",
+                         res.get("B"), res.get("F"), res.get("L"), rr.get("d")))
+            changed += 1
+        elif mode == "blocked":
+            x.update(target=x["now"], action="不动", mode="v34_blocked",
+                     note="V3.4 blocked：%s（不自动写入）" % res.get("reason"))
+        elif mode in ("stockout", "forced_zero"):
+            ln = next((l for l in (rr.get("links") or []) if l.get("seller") == x["seller"]), {}) or {}
+            now_v = int(ln.get("now") if ln.get("now") is not None else (rr.get("now") if rr.get("now") is not None else x["now"]))
+            x.update(now=now_v, target=0, action=pool._action(0, now_v),
+                     mode="v34_" + mode, note="V3.4 %s：%s" % (mode, res.get("reason")))
+            changed += 1
+        # out_of_range / skip_only：保留旧计划行
+
+    # 补上旧 build 没产出的行：V3.4 主模式恢复的零销量行、以及 hold/stockout 需要写的行
+    for k, res in key_results.items():
+        mode = res.get("mode")
+        if mode not in ("store_demand", "trim_only", "stockout", "forced_zero"):
+            continue
+        for st, rr in (res.get("rows") or {}).items():
+            tmap = _v34_link_targets(rr) if mode in ("store_demand", "trim_only", "stockout", "forced_zero") else {}
+            for l in rr.get("links") or []:
+                if l.get("skip") or l.get("downlisted"):
+                    continue
+                s = l["seller"]
+                if (st, s) in seen:
+                    continue
+                if mode == "forced_zero":
+                    tgt = 0
+                elif mode == "stockout":
+                    tgt = 0
+                else:
+                    if s not in tmap:
+                        continue
+                    tgt = int(tmap[s])
+                now_v = int(l.get("now") or 0)
+                act = pool._action(tgt, now_v)
+                if act == "不动":
+                    continue
+                try:
+                    sd = float(rr.get("d")) if rr.get("d") not in (None, "") else None
+                except (TypeError, ValueError):
+                    sd = None
+                acts.append(dict(
+                    store=st, seller=s, sku=l.get("sku") or "", wh=l.get("wh") or l.get("whcode") or "",
+                    now=now_v, target=tgt, action=act, mode="v34_" + mode,
+                    note="V3.4 补入旧计划未含行：%s P=%s D=%s B=%s F=%s" % (
+                        res.get("reason"), res.get("P"),
+                        ("%.4f" % res["D"]) if res.get("D") is not None else "-",
+                        res.get("B"), res.get("F")),
+                    days=("" if res.get("D") is None else "%.4f" % res["D"]),
+                    total=res.get("P"), daily=0, store_daily=sd, key=tuple(k)))
+                seen.add((st, s))
+                changed += 1
+    if verbose:
+        print("[v34] 叠加到生产计划：改动/新增 %d 行" % changed, flush=True)
+    return acts
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="SHEIN 四店池子分配（refresh → plan → alloc → apply → report）")
     ap.add_argument("--stores", default="BD,BAN,BS,BE")
@@ -109,6 +236,8 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default="", help="产出目录（默认 D:\\together\\全托管\\SHEIN\\池子分配）")
     ap.add_argument("--apply", action="store_true", help="真下发（不给就是 dry-run）")
     ap.add_argument("--push", action="store_true")
+    ap.add_argument("--strategy", default="v34", choices=["old", "v34"],
+                    help="v34（默认，正式口径）= 旧路径 + V3.4 叠加；old = 完全旧策略回退")
     ap.add_argument("--v34-offline", action="store_true",
                     help="V3.4 只读离线对照（不刷新/不下发/不推送；不可与 --apply/--push 同用）")
     ap.add_argument("--v34-max-age-days", type=int, default=3,
@@ -270,6 +399,18 @@ def main(argv=None) -> int:
                              action=f["action"], mode=f["mode"], note=f["note"],
                              days=r.get("days"), total=r.get("total"),
                              daily=r.get("daily"), store_daily=r.get("store_daily")))
+
+    if a.strategy == "v34":
+        import shein_v34_shadow as v34  # noqa: PLC0415
+        print("[③ V3.4] 刷新后实时线上可用重算 V3.4（只读快照，不写库存）", flush=True)
+        vres = v34.run_offline(stores, ledger=ledger, pool_config=a.pool_config or "",
+                               live_now=True, snapshot_suffix="_live", verbose=True)
+        if vres.get("live_error"):
+            print("[③ V3.4] ✗ 实时线上库存查询失败：%s → 本轮不写库存" % vres["live_error"], flush=True)
+            return 3
+        acts = apply_v34_overlay(acts, vres["_key_results"], verbose=True)
+    else:
+        print("[③ alloc] --strategy old：完全沿用旧策略，不叠加 V3.4", flush=True)
 
     cnt = defaultdict(int)
     for x in acts:

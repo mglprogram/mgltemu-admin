@@ -22,6 +22,7 @@ from pathlib import Path
 import shein_pool as pool
 import shein_stock_sync as sync
 import shein_zero_plan as zp
+import shein_stock_api as api
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "temu-admin" / "public" / "data"
@@ -243,13 +244,14 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
                 rules_path="", ledger_max_age_days=DEFAULT_LEDGER_MAX_AGE_DAYS,
                 max_snapshot_age_hours=DEFAULT_MAX_SNAPSHOT_AGE_HOURS,
                 max_snapshot_diff_minutes=DEFAULT_MAX_SNAPSHOT_DIFF_MINUTES,
-                compare_plan=True, verbose=True) -> dict:
+                compare_plan=True, verbose=True, live_now=False,
+                snapshot_suffix="") -> dict:
     """只读计算 V3.4 并输出对照 JSON/XLSX。
 
     返回 summary dict；不调用任何 apply/push/refresh/record_clear。
     """
     ts = datetime.now()
-    ts_s = ts.strftime("%Y%m%d_%H%M")
+    ts_s = ts.strftime("%Y%m%d_%H%M") + snapshot_suffix
     out_dir = Path(out_dir) if out_dir else DEFAULT_OUT
     out_dir.mkdir(parents=True, exist_ok=True)
     stores = [str(s).strip().upper() for s in stores if str(s).strip()]
@@ -305,9 +307,36 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
     rows_by_store_key = defaultdict(dict)   # key -> store -> row
     export_all = []
     store_meta = {}
+    live_error = ""
     store_rows_for_status = defaultdict(lambda: defaultdict(list))  # store -> style -> [row,..]
     for st in stores:
         exp = _read_export_raw(st)
+        if live_now and exp:
+            codes = sorted({e["sku"] for e in exp if e.get("sku")})
+            try:
+                live = api.query(codes, st)
+            except BaseException as exc:  # noqa: BLE001
+                live = {}
+                live_error = "%s:%s" % (st, str(exc)[:160])
+            for e in exp:
+                lv = live.get(e.get("sku"))
+                if lv is None:
+                    e["avail"] = None
+                    e["live_missing"] = True
+                else:
+                    try:
+                        e["avail"] = int(lv.get("usable") or 0)
+                    except (TypeError, ValueError):
+                        e["avail"] = None
+                    whs = lv.get("warehouses") or {}
+                    if whs:
+                        with_av = {k: v for k, v in whs.items() if (v.get("usable") or 0) > 0}
+                        if with_av:
+                            best = max(with_av.items(), key=lambda kv: (kv[1].get("usable") or 0, kv[0]))
+                            e["whcode"] = best[0]
+                        elif not e.get("whcode"):
+                            e["whcode"] = sorted(whs)[0]
+                    e["live_warehouses"] = whs
         skip_set = sync.skip_styles(st)
         hold = sync.hold_map(st)
         alias = sync.sku_alias(st)
@@ -557,6 +586,8 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
         version="V3.4",
         stores=stores,
         ledger=ledger_path,
+        live_now=bool(live_now),
+        live_error=live_error,
         ledger_meta=lmeta,
         ledger_valid=ledger_valid,
         ledger_reason=ledger_reason,
@@ -672,6 +703,8 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
         json_path.write_text(json.dumps(data_j, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     except Exception:  # noqa: BLE001
         pass
+    summary["_key_results"] = key_results
+    summary["_flat"] = flat
 
     if verbose:
         print("[v34] %s | 快照: %s" % (summary["generatedAt"], summary["snapshot_reason"]))
