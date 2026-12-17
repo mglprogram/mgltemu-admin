@@ -184,10 +184,15 @@ def fetch_kansas() -> tuple[dict, str]:
 
 def fetch_main() -> list[dict]:
     recs = FB.list_records(BASE, TBL_MAIN)
+    # ⚠️ 2026-12-17：stale 名单换成最新 18 款后，飞书主表还残留旧款历史记录。
+    #    面板只保留 config.targets 里当前跟踪的款（用户要求「之前的直接覆盖」）。
+    want_links = set(load_target_cores().keys())
     rows = []
     for fl in recs:
         link = txt(fl.get("链接名称"))
         if not link:
+            continue
+        if want_links and link not in want_links:
             continue
         status = txt(fl.get("数据状态"))
         d10 = num(fl.get("10天销量"))
