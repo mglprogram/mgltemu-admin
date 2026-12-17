@@ -30,6 +30,8 @@ import re
 import subprocess
 import sys
 import time
+from decimal import Decimal, InvalidOperation
+from datetime import date
 from pathlib import Path
 from statistics import pstdev
 
@@ -343,6 +345,167 @@ def load_ledger(xlsx: str, store: str, sheet: str = "总销售表") -> dict:
           % (p.name, len(out), store.upper(),
              sum(1 for v in out.values() if v["store7"] > 0)))
     return out
+
+
+# ======================================================================
+# V3.4 严格台账读取（2026-12-17）：保留「缺失 / 空白 / 无缓存公式 /
+# 负数 / 非有限 / 重复记录」标记，绝不把缺失当 0。旧 load_ledger 保留给
+# 旧生产线兼容；V3.4 的 store_demand / trim_only 只用下面的结果。
+# ======================================================================
+_LEDGER_STORES = ("BD", "BAN", "BS", "BE")
+_LEDGER_PREFIX = re.compile(r"^SHEIN-(BD|BAN|BS|BE)-", re.I)
+_LEDGER_DATE_RE = re.compile(r"(\d{4})\.(\d{1,2})\.(\d{1,2})")
+
+
+def _v34_ledger_value(v) -> tuple:
+    """(Decimal|None, status)。空白/公式/非有限/负数均不算 0。"""
+    if v is None:
+        return None, "blank"
+    if isinstance(v, bool):
+        return None, "invalid"
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return None, "blank"
+        try:
+            d = Decimal(s)
+        except InvalidOperation:
+            return None, "invalid"
+    elif isinstance(v, Decimal):
+        d = v
+    else:
+        try:
+            d = Decimal(str(v))
+        except (InvalidOperation, ValueError, TypeError):
+            return None, "invalid"
+    if not d.is_finite():
+        return None, "nonfinite"
+    if d < 0:
+        return None, "negative"
+    return d, "ok"
+
+
+def load_ledger_v34(xlsx: str, sheet: str = "总销售表") -> tuple:
+    """读 `总销售表` 的同店同码七天日均，严格保留缺失标记。
+
+    返回 (data, meta)：
+      data = {store: {key: {value: Decimal|None, status: "ok"|..., rows: [...]}}}
+        · 同店同码没有行 → 该 key 不出现在 data[store]
+        · 同店同码多行（判重后是不同 MSKU 链接）→ value 为有效行之和，
+          `duplicate=True`、`rows` 保留每条链接，不覆盖、盲加
+        · 任一行空白 / 无缓存公式 / 负数 / 非有限 / 非法 → status 非 ok，
+          value=None（整组数据失效，不能当 0）
+      meta = {file, sheet, ok, error, business_date, rows, ...}
+    """
+    import openpyxl  # noqa: PLC0415
+
+    p = Path(xlsx)
+    meta = dict(file=str(p), sheet=sheet, ok=False, error="", business_date="",
+                rows=0, invalid_rows=0, duplicate_keys=0)
+    data: dict[str, dict] = {s: {} for s in _LEDGER_STORES}
+    if not xlsx or not p.exists():
+        meta["error"] = "file_missing"
+        return data, meta
+    m = _LEDGER_DATE_RE.search(p.name)
+    if m:
+        try:
+            meta["business_date"] = date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+        except ValueError:
+            pass
+    try:
+        wb = openpyxl.load_workbook(p, read_only=True, data_only=True)
+    except Exception as exc:  # noqa: BLE001
+        meta["error"] = "open_failed:%s" % str(exc)[:120]
+        return data, meta
+    try:
+        if sheet not in wb.sheetnames:
+            # 缺表不读首表替代
+            meta["error"] = "sheet_missing:%s" % sheet
+            return data, meta
+        ws = wb[sheet]
+        it = ws.iter_rows(values_only=True)
+        try:
+            hdr = [str(x or "").strip() for x in next(it)]
+        except StopIteration:
+            meta["error"] = "empty_sheet"
+            return data, meta
+        need = ("MSKU", "最近7天日均")
+        if not all(h in hdr for h in need):
+            meta["error"] = "header_missing:%s" % ",".join(h for h in need if h not in hdr)
+            return data, meta
+        iM, i7 = hdr.index("MSKU"), hdr.index("最近7天日均")
+        max_i = max(iM, i7)
+        raw_records = []       # (store, key, row_idx, msku, Decimal|None, status)
+        for ridx, r in enumerate(it, start=2):
+            if not r or len(r) <= max_i:
+                continue
+            msku = r[iM]
+            if msku is None or str(msku).strip() == "":
+                continue
+            msku = str(msku).strip()
+            pm = _LEDGER_PREFIX.match(msku)
+            if not pm:
+                continue
+            store = pm.group(1).upper()
+            k = norm_key(msku)
+            if not k:
+                continue
+            val, status = _v34_ledger_value(r[i7])
+            raw_records.append((store, k, ridx, msku, val, status))
+        meta["rows"] = len(raw_records)
+    finally:
+        try:
+            wb.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    # 第二步只看「None」的格子是否其实是未缓存公式（不能误当空白或 0）
+    blank_rows = {rec[2] for rec in raw_records if rec[5] == "blank"}
+    if blank_rows:
+        try:
+            wbf = openpyxl.load_workbook(p, read_only=True, data_only=False)
+            try:
+                wsf = wbf[sheet]
+                formula_rows = set()
+                for ridx, r in enumerate(wsf.iter_rows(values_only=False), start=1):
+                    if ridx not in blank_rows:
+                        continue
+                    if i7 < len(r) and getattr(r[i7], "data_type", "") == "f":
+                        formula_rows.add(ridx)
+                raw_records = [
+                    (st, kk, ri, ms, vv, "uncached") if (stt == "blank" and ri in formula_rows)
+                    else (st, kk, ri, ms, vv, stt)
+                    for st, kk, ri, ms, vv, stt in raw_records
+                ]
+            finally:
+                wbf.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    grouped: dict[tuple, list] = {}
+    for store, key, ridx, msku, val, status in raw_records:
+        grouped.setdefault((store, key), []).append(dict(
+            msku=msku, value=(None if val is None else str(val)), status=status))
+    invalid_rows = 0
+    duplicate_keys = 0
+    for (store, key), recs in grouped.items():
+        bad = [x for x in recs if x["status"] != "ok"]
+        if bad:
+            invalid_rows += len(bad)
+            status = bad[0]["status"]
+            data[store][key] = dict(value=None, status=status, rows=recs,
+                                    duplicate=len(recs) > 1)
+            continue
+        vals = [Decimal(x["value"]) for x in recs]
+        dup = len(recs) > 1
+        if dup:
+            duplicate_keys += 1
+        data[store][key] = dict(value=sum(vals, Decimal(0)) if dup else vals[0],
+                                status="ok", rows=recs, duplicate=dup)
+    meta["invalid_rows"] = invalid_rows
+    meta["duplicate_keys"] = duplicate_keys
+    meta["ok"] = True
+    return data, meta
 
 
 _TEMU_CACHE: dict = {}

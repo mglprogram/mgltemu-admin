@@ -26,7 +26,9 @@ from __future__ import annotations
 
 import json
 import math
+import hashlib
 from collections import defaultdict
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -546,3 +548,423 @@ def _spread(order: list, members: dict, pool: float, cfg: dict) -> dict:
         top = active[0]
         quota[top] = min(1, int(pool))
     return quota
+
+
+# ======================================================================
+# V3.4 影子/离线计算（2026-12-17，V3.4 零销量尺码基础库存）
+#
+# 只做纯计算；不读写线上，不替换上面的旧路径。入口在
+# run_shein_pool.py --v34-offline / shein_v34_shadow.py。
+# 口径：全渠道日均 G 确定预算 B，正销量店按 1 天需求分第一轮，
+# 剩余额度按 5/3/1 基础库存逐层分给确认零销量的店。
+# ======================================================================
+
+V34_RATIO = Decimal("0.50")
+V34_TOL = Decimal("0.001")
+
+
+def _v34_dec(value, field: str = "value") -> Decimal:
+    """严格转 Decimal：None / bool / 非有限值不接受，不把缺失当 0。"""
+    if isinstance(value, bool) or value is None:
+        raise ValueError("%s is missing or bool" % field)
+    if isinstance(value, Decimal):
+        d = value
+    else:
+        try:
+            d = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError) as exc:
+            raise ValueError("%s is not numeric: %r" % (field, value)) from exc
+    if not d.is_finite():
+        raise ValueError("%s is not finite: %r" % (field, value))
+    return d
+
+
+def v34_budget(P, G, U=0, open_ratio=V34_RATIO) -> dict:
+    """V3.4 §3 总量预算。
+
+    R = ceil(G)  （保护全渠道一天需求）
+    E = max(0, P - U - R)
+    B = floor(E * 0.50)
+    P/G/U 必须是已确认的有限非负数；缺失/非法直接抛 ValueError。
+    """
+    p = _v34_dec(P, "P")
+    g = _v34_dec(G, "G")
+    u = _v34_dec(U, "U")
+    ratio = _v34_dec(open_ratio, "open_ratio")
+    if p < 0 or g <= 0 or u < 0:
+        raise ValueError("P must be non-negative and G positive")
+    R = int(g.to_integral_value(rounding=ROUND_CEILING))
+    E = p - u - Decimal(R)
+    if E < 0:
+        E = Decimal(0)
+    B = int((E * ratio).to_integral_value(rounding=ROUND_FLOOR))
+    if B < 0:
+        B = 0
+    return dict(R=R, E=int(E), B=B,
+                P=int(p.to_integral_value(rounding=ROUND_FLOOR)), G=g, U=u)
+
+
+def v34_foundation(D) -> int:
+    """零销量店基础目标 F（只对确认 1 ≤ D ≤ 3 的码调用）。"""
+    d = _v34_dec(D, "D")
+    if d == Decimal(1):
+        return 0
+    if d < Decimal(1) or d > Decimal(3):
+        raise ValueError("D outside [1,3]: %s" % d)
+    if d <= Decimal("1.5"):
+        return 1
+    if d <= Decimal(2):
+        return 3
+    return 5
+
+
+def v34_integer_allocate(weights: dict, caps: dict, budget: int) -> dict:
+    """V3.4 §4 整数分配器（d'Hondt 风格最高平均数）。
+
+    q 从 0 起，每次给未达 cap 且 a_i/(2*q_i+1) 最大的正权重店 1 件。
+    用交叉相乘比较，不用浮点除法。平局先权重大，再店铺代码升序。
+
+    trim_only 也用它：weights=caps=min(now_i, own_i) —— 上限和权重相同，
+    因此只会减到 c_i，不会新增。
+    """
+    names = sorted(set(weights) | set(caps))
+    q = {s: 0 for s in names}
+    a = {}
+    for s in names:
+        try:
+            a[s] = _v34_dec(weights.get(s, 0), "weight %s" % s)
+        except ValueError:
+            a[s] = Decimal(0)
+    cap = {}
+    for s in names:
+        try:
+            cap[s] = max(0, int(caps.get(s, 0) or 0))
+        except (TypeError, ValueError):
+            cap[s] = 0
+    B = max(0, int(budget or 0))
+    if B <= 0:
+        return q
+    active = [s for s in names if a[s] > 0 and cap[s] > 0]
+    if not active:
+        return q
+    if sum(cap[s] for s in active) <= B:
+        for s in active:
+            q[s] = cap[s]
+        return q
+
+    left = B
+    while left > 0:
+        best = None
+        for s in active:
+            if q[s] >= cap[s]:
+                continue
+            if best is None:
+                best = s
+                continue
+            # s vs best: a_s/(2q_s+1) > a_b/(2q_b+1)
+            lhs = a[s] * (2 * q[best] + 1)
+            rhs = a[best] * (2 * q[s] + 1)
+            if lhs > rhs or (lhs == rhs and (a[s] > a[best] or (a[s] == a[best] and s < best))):
+                best = s
+        if best is None:
+            break
+        q[best] += 1
+        left -= 1
+    return q
+
+
+def _v34_zero_hash(key, store: str) -> str:
+    """V3.4 §4 确定性轮转哈希：SHA256(小写 款号|套系|尺码|店铺代码)。"""
+    k = tuple(str(x).lower() for x in key)
+    payload = "|".join(list(k) + [str(store).lower()])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def v34_zero_allocate(key, caps: dict, now: dict, leftover: int) -> dict:
+    """V3.4 §4 第二轮：确认零销量店基础库存逐层分配。
+
+    for k = 1..F:
+      候选 = cap_i >= k 的零销量店
+      先排 now_i >= k 的店；同组按 SHA256("款|套系|尺码|店铺") 升序
+      每店发 1 件，L 同步减 1，L=0 停止
+    BE 单店直接 min(L, F, own)。同一码只由本函数分配一次，不会叠加整款保底。
+    """
+    names = sorted(caps)
+    q = {s: 0 for s in names}
+    L = max(0, int(leftover or 0))
+    if not names or L <= 0:
+        return q
+    cap = {s: max(0, int(caps.get(s) or 0)) for s in names}
+    F = max(cap.values())
+    if F <= 0:
+        return q
+    if len(names) == 1:
+        s = names[0]
+        q[s] = min(L, F, cap[s])
+        return q
+    for k in range(1, F + 1):
+        cand = [s for s in names if cap[s] >= k]
+        if not cand:
+            break
+        cand.sort(key=lambda s: (
+            0 if int(now.get(s, 0) or 0) >= k else 1,
+            _v34_zero_hash(key, s),
+            str(s).upper(),
+        ))
+        for s in cand:
+            if L <= 0:
+                break
+            q[s] += 1
+            L -= 1
+        if L <= 0:
+            break
+    return q
+
+
+def _v34_action(target, now: int) -> str:
+    if target is None:
+        return "blocked"
+    t = int(target)
+    n = int(now or 0)
+    if t == n:
+        return "不动"
+    if t <= 0:
+        return "清零"
+    if t > n:
+        return "补货"
+    return "降量"
+
+
+def allocate_v34_key(key, store_rows: dict, P, G, U=0,
+                     ledger_valid: bool = True, ledger_reason: str = "",
+                     sum_tolerance=V34_TOL) -> dict:
+    """V3.4 单个「款-套系-尺码」的完整纯计算。
+
+    store_rows: {store: {listed, skip, downlisted, forced_zero/pin0/hold,
+                         recovery_forbidden, now, own, d, d_error,
+                         skc_status, links}}
+      · own 必须是已确认的整数可发上限；None/非法 → 核心数据缺失 blocked。
+      · d 为同店同码 7 天日均；None/非法 或 d_error 非空 → 该码整组 trim_only。
+      · P/G/U 缺失、非法或 G≤0 → blocked（不把缺失当 0）。
+      · P 已确认 ≤0 → stockout，受管店清零。
+      · D=P/G 不在 [1,3] → out_of_range（旧路径保留，离线只对照）。
+
+    返回 dict：mode / reason / P,G,U,D,R,E,B / F / positive_total / L /
+    rows{store: {target, delta, action, own, now, d, d_status, skc_status,
+                 round1, round2, eligible}}。
+    """
+    rows = {}
+    for st, raw in (store_rows or {}).items():
+        r = dict(raw or {})
+        r["store"] = str(st).upper()
+        try:
+            r["now"] = max(0, int(r.get("now") or 0))
+        except (TypeError, ValueError):
+            r["now"] = 0
+        rows[r["store"]] = r
+
+    def _is_skipped(r):
+        return bool(r.get("skip") or r.get("downlisted") or r.get("not_listed"))
+
+    def _forced(r):
+        return bool(r.get("forced_zero") or r.get("pin0") or r.get("hold"))
+
+    active = [s for s, r in rows.items()
+              if not _is_skipped(r) and not _forced(r) and not r.get("recovery_forbidden")]
+    forced = [s for s, r in rows.items() if _forced(r) and not _is_skipped(r)]
+    skipped = [s for s, r in rows.items() if _is_skipped(r)]
+
+    result = dict(
+        key=tuple(key), mode="", reason="", P=None, G=None, U=None, D=None,
+        R=None, E=None, B=None, F=None, positive_total=0, L=None,
+        rows={}, active=tuple(sorted(active)), forced=tuple(sorted(forced)),
+        skipped=tuple(sorted(skipped)),
+    )
+
+    def _row_out(s, target, eligible, reason="", round1=0, round2=0):
+        r = rows[s]
+        d = r.get("d")
+        d_out = None
+        try:
+            if d is not None and not r.get("d_error"):
+                d_out = str(_v34_dec(d, "d"))
+        except ValueError:
+            d_out = None
+        result["rows"][s] = dict(
+            store=s, eligible=bool(eligible), target=target,
+            now=int(r.get("now") or 0),
+            own=(int(r["own"]) if r.get("own") is not None and not isinstance(r.get("own"), bool) else None),
+            d=d_out, d_status=r.get("d_status") or ("ok" if d_out is not None else (r.get("d_error") or "missing")),
+            skc_status=r.get("skc_status") or ("positive" if (d_out is not None and Decimal(d_out) > 0) else ""),
+            round1=int(round1 or 0), round2=int(round2 or 0),
+            delta=(None if target is None else int(target) - int(r.get("now") or 0)),
+            action=_v34_action(target, int(r.get("now") or 0)),
+            reason=reason or "",
+            links=list(r.get("links") or []),
+        )
+
+    # 受管但被 hold/pin0/force-zero 强制 0 的店：任何模式下优先执行
+    for s in forced:
+        _row_out(s, 0, False, "forced_zero")
+    for s in skipped:
+        _row_out(s, None, False, "skip_or_downlisted")
+
+    if not active:
+        result["mode"] = "forced_zero" if forced else "skip_only"
+        result["reason"] = "无正销量/可恢复受管店"
+        return result
+
+    # ---- 核心数据有效性：缺失/非法不填 0 ----
+    try:
+        p_dec = _v34_dec(P, "P")
+        if p_dec < 0:
+            raise ValueError("P negative")
+    except ValueError as exc:
+        result["mode"] = "blocked"
+        result["reason"] = "P_invalid:%s" % exc
+        for s in active:
+            _row_out(s, None, False, result["reason"])
+        return result
+    p_int = int(p_dec.to_integral_value(rounding=ROUND_FLOOR))
+    result["P"] = p_int
+    if p_int <= 0:
+        result["mode"] = "stockout"
+        result["reason"] = "确认仓内池 P<=0，受管店清零"
+        for s in active:
+            _row_out(s, 0, True, result["reason"])
+        return result
+
+    try:
+        g_dec = _v34_dec(G, "G")
+        if g_dec <= 0:
+            raise ValueError("G<=0")
+    except ValueError as exc:
+        result["mode"] = "blocked"
+        result["reason"] = "G_invalid:%s" % exc
+        for s in active:
+            _row_out(s, None, False, result["reason"])
+        return result
+    try:
+        u_dec = _v34_dec(U, "U")
+        if u_dec < 0:
+            raise ValueError("U negative")
+    except ValueError as exc:
+        result["mode"] = "blocked"
+        result["reason"] = "U_invalid:%s" % exc
+        for s in active:
+            _row_out(s, None, False, result["reason"])
+        return result
+    result["G"] = g_dec
+    result["U"] = u_dec
+    D = p_dec / g_dec
+    result["D"] = D
+
+    if D < Decimal(1) or D > Decimal(3):
+        result["mode"] = "out_of_range"
+        result["reason"] = "D<1" if D < Decimal(1) else "D>3"
+        for s in active:
+            _row_out(s, None, False, result["reason"])
+        return result
+
+    bud = v34_budget(p_int, g_dec, u_dec)
+    result.update(R=bud["R"], E=bud["E"], B=bud["B"])
+    B = bud["B"]
+    F = v34_foundation(D)
+    result["F"] = F
+
+    # ---- 可信度：台账/店日均异常 → 整组只减不补 ----
+    own_bad = []
+    for s in active:
+        r = rows[s]
+        try:
+            own_v = _v34_dec(r.get("own"), "own %s" % s)
+            if own_v < 0:
+                raise ValueError("negative")
+            if own_v != own_v.to_integral_value(rounding=ROUND_FLOOR):
+                # 仓内可发桶存通常为整数；非整数向下取整不算缺失
+                pass
+            r["own_int"] = int(own_v.to_integral_value(rounding=ROUND_FLOOR))
+        except ValueError:
+            own_bad.append(s)
+    if own_bad:
+        result["mode"] = "blocked"
+        result["reason"] = "own_invalid:" + ",".join(sorted(own_bad))
+        for s in active:
+            _row_out(s, None, False, result["reason"])
+        return result
+
+    d_bad = []
+    d_vals = {}
+    for s in active:
+        r = rows[s]
+        if r.get("d_error") or r.get("d") is None:
+            d_bad.append(s)
+            continue
+        try:
+            d_val = _v34_dec(r.get("d"), "d %s" % s)
+            if d_val < 0:
+                raise ValueError("negative")
+            d_vals[s] = d_val
+        except ValueError:
+            d_bad.append(s)
+
+    trim_reason = ""
+    if not ledger_valid:
+        trim_reason = "ledger_invalid:" + (ledger_reason or "unknown")
+    elif d_bad:
+        trim_reason = "d_invalid:" + ",".join(sorted(d_bad))
+    else:
+        sum_d = sum(d_vals.values(), Decimal(0))
+        if sum_d > g_dec + _v34_dec(sum_tolerance):
+            trim_reason = "sum_d_gt_G:%.6f>%.6f" % (sum_d, g_dec)
+
+    if trim_reason:
+        # 只减不补：c_i=min(now_i,own_i)，权重和上限都用 c_i，用整数分配器分 B
+        c = {}
+        for s in active:
+            c[s] = max(0, min(int(rows[s]["now"] or 0), int(rows[s]["own_int"])))
+        total_c = sum(c.values())
+        if total_c <= B:
+            q = dict(c)
+        else:
+            q = v34_integer_allocate(c, c, B)
+        result["mode"] = "trim_only"
+        result["reason"] = trim_reason
+        for s in active:
+            _row_out(s, int(q.get(s, 0)), False, trim_reason)
+        return result
+
+    # ---- 主模式 store_demand ----
+    result["mode"] = "store_demand"
+    result["reason"] = "1<=D<=3"
+    pos = {s: d for s, d in d_vals.items() if d > 0}
+    zero = {s: d for s, d in d_vals.items() if d == 0}
+
+    # 第一轮：正销量店，权重 d_i，上限 min(own_i, ceil(d_i × 1天))
+    weights = {s: pos[s] for s in pos}
+    caps = {}
+    for s in pos:
+        own_i = int(rows[s]["own_int"])
+        want_i = int(pos[s].to_integral_value(rounding=ROUND_CEILING))
+        caps[s] = max(0, min(own_i, want_i))
+    q1 = v34_integer_allocate(weights, caps, B)
+    pos_total = sum(int(q1.get(s, 0)) for s in pos)
+    result["positive_total"] = pos_total
+    L = max(0, B - pos_total)
+    result["L"] = L
+
+    # 第二轮：确认 d_i=0 的店，F 随 D 分档，只用剩余 L；不碰第一轮配额
+    q2 = {}
+    if F > 0 and L > 0 and zero:
+        zcaps = {}
+        for s in zero:
+            zcaps[s] = max(0, min(F, int(rows[s]["own_int"])))
+        nows = {s: int(rows[s]["now"] or 0) for s in zero}
+        q2 = v34_zero_allocate(tuple(key), zcaps, nows, L)
+    for s in active:
+        if s in pos:
+            _row_out(s, int(q1.get(s, 0)), True, "正销量第一轮", round1=int(q1.get(s, 0)))
+        else:
+            _row_out(s, int(q2.get(s, 0)), True, "零销量基础第二轮",
+                     round2=int(q2.get(s, 0)))
+    return result

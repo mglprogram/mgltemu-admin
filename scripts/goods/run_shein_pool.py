@@ -109,6 +109,14 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default="", help="产出目录（默认 D:\\together\\全托管\\SHEIN\\池子分配）")
     ap.add_argument("--apply", action="store_true", help="真下发（不给就是 dry-run）")
     ap.add_argument("--push", action="store_true")
+    ap.add_argument("--v34-offline", action="store_true",
+                    help="V3.4 只读离线对照（不刷新/不下发/不推送；不可与 --apply/--push 同用）")
+    ap.add_argument("--v34-max-age-days", type=int, default=3,
+                    help="V3.4 台账业务日期最大有效期（天），默认 3")
+    ap.add_argument("--v34-max-snapshot-hours", type=float, default=8.0,
+                    help="V3.4 快照最大时效（小时），默认 8")
+    ap.add_argument("--v34-max-snapshot-diff-minutes", type=float, default=360.0,
+                    help="V3.4 最大快照时差（分钟），默认 360")
     a = ap.parse_args(argv)
 
     cfg = pool.load_config(a.pool_config)
@@ -118,6 +126,18 @@ def main(argv=None) -> int:
     stores = [s.strip().upper() for s in a.stores.split(",") if s.strip()]
     ts = datetime.now().strftime("%Y%m%d_%H%M")
     out_dir = Path(a.out) if a.out else OUT_DIR / "池子分配"
+    if a.v34_offline:
+        if a.apply or a.push:
+            print("[v34] --v34-offline 是只读离线对照，不能与 --apply/--push 同用", flush=True)
+            return 2
+        import shein_v34_shadow as v34  # noqa: PLC0415
+        v34.run_offline(stores, ledger=a.store_daily,
+                        out_dir=(str(out_dir) if a.out else None),
+                        pool_config=(a.pool_config or ""),
+                        ledger_max_age_days=a.v34_max_age_days,
+                        max_snapshot_age_hours=a.v34_max_snapshot_hours,
+                        max_snapshot_diff_minutes=a.v34_max_snapshot_diff_minutes)
+        return 0
     print("[pool] stores=%s policy=%s apply=%s min_keep=%s 保活线 ETA<=%s天"
           % (",".join(stores), a.policy, a.apply, cfg.get("min_keep"),
              cfg.get("eta_keep_days")), flush=True)
