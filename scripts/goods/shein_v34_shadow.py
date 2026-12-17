@@ -259,14 +259,20 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
 
     # ---- 快照时效/时差（只读元数据） ----
     snap = _snapshot_info()
+    # live_now=True 时：now_i 已由 stock-query 实时查询，P/own 来自刷新后的领星+帕沃尔；
+    # shein-goods.json 只提供在售链接名单（余额列已被实时可用覆盖），
+    # 不能拿它 07:30 的生成时间拖垮 12:00 之后的 V3.4 快照时差校验。
+    gate_names = [n for n in snap if not (live_now and n == "shein-goods.json")]
     exp_times = []
-    for name, rec in snap.items():
+    for name in gate_names:
+        rec = snap[name]
         if rec.get("exists"):
             dt = _parse_dt(rec.get("generatedAt") or "")
             if dt:
                 exp_times.append(dt)
     snap_age_bad = []
-    for name, rec in snap.items():
+    for name in gate_names:
+        rec = snap[name]
         if not rec.get("exists") or rec.get("age_hours") is None:
             snap_age_bad.append("%s:missing_or_time" % name)
         elif rec["age_hours"] > float(max_snapshot_age_hours):
@@ -275,6 +281,8 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
     snap_diff_bad = snap_spread_min is not None and snap_spread_min > float(max_snapshot_diff_minutes)
     snapshot_ok = not snap_age_bad and not snap_diff_bad
     snapshot_reason = ";".join(snap_age_bad) or ("snapshot_spread=%.1fmin>%.0fmin" % (snap_spread_min or 0, float(max_snapshot_diff_minutes)) if snap_diff_bad else "ok(spread=%.1fmin)" % (snap_spread_min or 0))
+    if live_now and snap.get("shein-goods.json", {}).get("exists"):
+        snapshot_reason += "; live_now=True(listing_age=%.1fh not gated)" % (snap["shein-goods.json"].get("age_hours") or 0)
 
     # ---- 台账严格读取（缺表不退出，降级 trim_only） ----
     if ledger == "auto" or not ledger:
