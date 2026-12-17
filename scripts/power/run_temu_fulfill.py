@@ -2118,8 +2118,15 @@ def _pw_fail(ctx: dict, log=print, commit: bool = False) -> dict:
     if not os.path.exists(split):
         raise RuntimeError("没有拆分结果 %s —— 先跑 split" % split)
     stage = "fail_fix" if commit else "fail_scan"
+    # ★★ 2026-12-17 修（--fail-round>1 多轮修复）：
+    #   `--step-params` 原来只传 fail_scan.round=N ⇒ fail_scan 写 pw_fail_round<N>.json，
+    #   但 fail_fix 阶段仍用 pipeline 默认 round=1，去读旧的第一轮方案，第二轮方案
+    #   等于没执行（旧文件不存在→0 单；旧文件还在→会去复核旧的 round1）。
+    #   ⇒ 同一轮号必须同时传给两个阶段（run_pw_fulfill 按 step 名匹配 overrides）。
+    _round = int(ctx.get("fail_round") or 1)
     r = _run_pw(ctx["store"], stage, ctx["out_dir"], log=log, split=split,
-                extra=["--step-params", "fail_scan.round=%d" % int(ctx.get("fail_round") or 1)])
+                extra=["--step-params", "fail_scan.round=%d" % _round,
+                       "--step-params", "fail_fix.round=%d" % _round])
     ctx["pw_fail"] = r.get("fail_scan") or r.get("fail_fix") or {}
     ctx["pw_summary"] = {"bad": r.get("_bad"), "counts": r.get("_counts")}
     return {"stage": stage, "rc": r["_rc"], "out": ctx["pw_fail"],

@@ -238,3 +238,31 @@ def test_fail_round_supported_by_entry():
     src = inspect.getsource(F.main)
     assert "--fail-round" in src
     assert "fail_round" in src
+
+
+def test_pw_fail_passes_round_to_both_scan_and_fix(tmp_path, monkeypatch):
+    """`--fail-round N` 的轮号必须同时传给 fail_scan 和 fail_fix 两个子阶段。
+
+    2026-12-17 修（旧遗留）：原来只传 `fail_scan.round=N`，`fail_fix` 仍用
+    pipeline 默认 round=1 去读第一轮方案 ⇒ 第二轮修复等于没执行。
+    """
+    split = tmp_path / "split.json"
+    split.write_text("{}", encoding="utf-8")
+    seen = []
+
+    def fake_run_pw(store, stage, out_dir, log=print, extra=None, **kw):
+        seen.append((stage, list(extra or [])))
+        return {"_rc": 0, "_bad": None, "_counts": None,
+                "fail_scan": {"scan": 0}, "fail_fix": {"fail_fix": 0}}
+
+    monkeypatch.setattr(F, "_run_pw", fake_run_pw)
+    ctx = {"store": "BHY", "out_dir": str(tmp_path), "split_json": str(split),
+           "fail_round": 2}
+    F._pw_fail(ctx, log=lambda *a, **k: None, commit=False)
+    F._pw_fail(ctx, log=lambda *a, **k: None, commit=True)
+
+    assert seen[0][0] == "fail_scan" and seen[1][0] == "fail_fix"
+    for _stage, extra in seen:
+        assert "fail_scan.round=2" in extra, extra
+        assert "fail_fix.round=2" in extra, extra
+
