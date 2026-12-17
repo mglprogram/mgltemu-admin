@@ -81,6 +81,14 @@ export function useDataVersionCheck(interval = 2 * 60_000) {
   const hasNewData = ref(false);
   // 已经提示过的那一版指纹：同一版本不重复弹
   let notifiedSig = "";
+  // ★ 2026-12-17：**同一时间只允许存在一条提醒**（用户截图里叠了两条）。
+  //   原因：check() 由 ①定时器 ②visibilitychange ③watch(route.path) 三路并发调用，
+  //   且 await fetchMeta() 之后没有"是否已在弹"的检查 ⇒ 两路同时拿到新指纹就各弹一次。
+  //   这里做两件事：
+  //     ① 只要还有一条没关，就**不再弹第二条**（哪怕数据又变了一版，等用户关掉再说）；
+  //     ② 记录当前那条的句柄，新的要弹之前先把旧的关掉，保证视觉上永远只有一条。
+  let activeNotice: { close: () => void } | null = null;
+  let checking = false; // 同一时刻只允许一次 check 在飞，避免并发重复弹
   const safeInterval = Math.max(20_000, interval);
 
   /** 当前页关心的文件（响应式依赖 route.path） */
@@ -95,45 +103,71 @@ export function useDataVersionCheck(interval = 2 * 60_000) {
     }
   };
 
-  const check = async () => {
-    const p = route.path || "";
-    const files = filesOf();
-    if (!files.length) return; // 不依赖静态数据的页面（表单/系统管理等）不检查
-
-    const meta = await fetchMeta();
-    const sig = signatureOf(meta, files);
-    if (!sig) return; // _meta.json 还没生成（老产物）→ 静默跳过，不误报
-
-    let last = seen.get(p);
-    if (last === undefined) {
-      // 页面内跳转/软刷新后，从 sessionStorage 找回上次的基准
+  const closeNotice = () => {
+    if (activeNotice) {
       try {
-        last = sessionStorage.getItem(storageKey(p)) || "";
+        activeNotice.close();
       } catch {
-        last = "";
+        /* 忽略 */
       }
-      if (!last) {
-        // 真·第一次打开：页面加载的就是最新那版 → 只记基准，不提示
-        remember(p, sig);
-        return;
-      }
-      seen.set(p, last);
+      activeNotice = null;
     }
+    hasNewData.value = false;
+  };
 
-    if (sig === last) return;
+  const check = async () => {
+    if (checking) return; // 上一轮还没回来（网络慢）就别再发一轮，否则会并发弹两条
+    checking = true;
+    try {
+      const p = route.path || "";
+      const files = filesOf();
+      if (!files.length) return; // 不依赖静态数据的页面（表单/系统管理等）不检查
 
-    remember(p, sig); // 先更新基准，避免每轮都弹
-    if (sig === notifiedSig) return;
-    notifiedSig = sig;
-    hasNewData.value = true;
-    ElNotification({
-      title: "本页数据已更新",
-      message: `「${document.title || "当前页面"}」的数据刚刷新过，点我重新加载`,
-      duration: 0, // 不自动关闭，等用户处理
-      position: "bottom-right",
-      onClick: () => window.location.reload(),
-      customClass: "data-update-notice",
-    });
+      const meta = await fetchMeta();
+      const sig = signatureOf(meta, files);
+      if (!sig) return; // _meta.json 还没生成（老产物）→ 静默跳过，不误报
+
+      let last = seen.get(p);
+      if (last === undefined) {
+        // 页面内跳转/软刷新后，从 sessionStorage 找回上次的基准
+        try {
+          last = sessionStorage.getItem(storageKey(p)) || "";
+        } catch {
+          last = "";
+        }
+        if (!last) {
+          // 真·第一次打开：页面加载的就是最新那版 → 只记基准，不提示
+          remember(p, sig);
+          return;
+        }
+        seen.set(p, last);
+      }
+
+      if (sig === last) return;
+
+      remember(p, sig); // 先更新基准，避免每轮都弹
+      if (sig === notifiedSig) return;
+      notifiedSig = sig;
+      if (activeNotice) return; // ★ 已经有一条提醒挂着，就不再叠一条（等用户关掉）
+      hasNewData.value = true;
+      activeNotice = ElNotification({
+        title: "本页数据已更新",
+        message: `「${document.title || "当前页面"}」的数据刚刷新过，点我重新加载`,
+        duration: 0, // 不自动关闭，等用户处理
+        position: "bottom-right",
+        onClick: () => {
+          closeNotice();
+          window.location.reload();
+        },
+        onClose: () => {
+          activeNotice = null;
+          hasNewData.value = false;
+        },
+        customClass: "data-update-notice",
+      });
+    } finally {
+      checking = false;
+    }
   };
 
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -146,7 +180,7 @@ export function useDataVersionCheck(interval = 2 * 60_000) {
   watch(
     () => route.path,
     () => {
-      hasNewData.value = false;
+      closeNotice(); // 换页时把上一页那条提醒收掉，别带到新页面
       notifiedSig = "";
       check();
     }
@@ -161,6 +195,7 @@ export function useDataVersionCheck(interval = 2 * 60_000) {
   onUnmounted(() => {
     if (timer) clearInterval(timer);
     document.removeEventListener("visibilitychange", onVisible);
+    closeNotice();
   });
 
   return { hasNewData };
