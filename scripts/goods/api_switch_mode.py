@@ -48,8 +48,15 @@ def load_headers(mallid: str = "") -> dict:
     p = HDR_FILE
     if mallid:
         cand = HDR_FILE.parent / ("edit_headers_%s.json" % mallid)
-        if cand.exists():
-            p = cand
+        if not cand.exists():
+            # ★ 2026-12-18 修（KLS 0 行 rc=4 的根因）：
+            #   传了 mallid 但这个店没有 header 文件时，绝不能回退到通用
+            #   edit_headers.json —— 那份实际是 BHY 的（mallid=634418228526171）。
+            #   拿别店签名去发 → 403 400020037 "No Permission to Access" →
+            #   fetch_one 静默跳过 → 0 行 → rc=4（KLS 18:00 连挂两天就是这么来的）。
+            #   改为返回只有 content-type 的「无签名」头，让调用方明确暴露（403）。
+            return {"content-type": "application/json"}
+        p = cand
     if not p.exists():
         return {"content-type": "application/json"}
     try:

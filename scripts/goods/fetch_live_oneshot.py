@@ -1,5 +1,6 @@
 """一轮内完成：开 KLS 列表页 → 等就绪 → 读在售中 → 抓预售状态（不让中间步骤被清掉）。"""
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -56,6 +57,29 @@ async def main(port: int, store: str):
                            "if(p.indexOf('mallid=')===0){return p.substring(7);}}return '';})()"),
             "returnByValue": True}, timeout=25)
         mallid = str((r.get("result") or {}).get("value") or "")
+        # ★ 2026-12-18 修（KLS 18:00 0 行 rc=4 的根因）：
+        #   页面 cookie 的 mallid 偶尔会变成别的店（12-18 18:00 KLS 页面变成
+        #   634418220317839，不是 KinglamanSport 的 634418220469472）。
+        #   那样 load_headers(mallid) 找不到这家 header → 旧代码回退到通用
+        #   edit_headers.json（=BHY 的 mallid+Anti）→ 错店签名 → 403 400020037
+        #   → 每个货号 0 行 → rc=4（连着两天 18:00 白跑）。
+        #   ⇒ 用 ziniao_power_map 的「该店预期 mallid」校验：页面值不在该店时
+        #     以预期值为准（headers 按 mallid 取，永远不会借别店签名）。
+        try:
+            _pm = json.loads((ROOT / "scripts" / "power" / "data"
+                              / "ziniao_power_map.json").read_text(encoding="utf-8"))
+            _want = ""
+            for _it in (_pm.get("mapping") or []):
+                if (_it.get("export_suffix") == store or _it.get("power_name") == store
+                        or _it.get("ziniao_account") == store):
+                    _want = str(_it.get("power_shop_id") or "")
+                    break
+            if _want and mallid != _want:
+                print("  [warn] 页面 mallid=%s ≠ %s 预期 %s → 改用预期 mallid"
+                      % (mallid or "?", store, _want), flush=True)
+                mallid = _want
+        except Exception:  # noqa: BLE001
+            pass
         hdr = api.load_headers(mallid)
         print("  mallid=%s anti=%d" % (mallid or "?", len(hdr.get("Anti-Content") or "")),
               flush=True)
