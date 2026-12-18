@@ -156,6 +156,46 @@
       </el-card>
     </div>
 
+    <!-- YOGA 通用尺码表（独立 JSON，不属于具体款号） -->
+    <el-card v-if="yogaChart" shadow="never" class="pm-card pm-yoga">
+      <template #header>
+        <div class="ss-card__head">
+          <span class="pm-card__title">{{ yogaChart.title }}</span>
+          <span class="pm-dim">更新 {{ yogaChart.updatedAt }}</span>
+        </div>
+      </template>
+      <el-row :gutter="16">
+        <el-col :xs="24" :md="13">
+          <el-table :data="yogaRows" size="small" border class="pm-yoga__table">
+            <el-table-column label="部位" prop="item" min-width="190">
+              <template #default="{ row }">
+                <span class="pm-yoga__item">{{ row.item }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column
+              v-for="(col, i) in yogaChart.columns"
+              :key="col"
+              :label="col"
+              :prop="`c${i}`"
+              align="center"
+              min-width="62"
+            />
+          </el-table>
+          <p class="pm-yoga__note">{{ yogaChart.note }}</p>
+        </el-col>
+        <el-col :xs="24" :md="11">
+          <el-image
+            :src="yogaChart.image"
+            fit="contain"
+            class="pm-yoga__img"
+            :preview-src-list="[yogaChart.image]"
+            preview-teleported
+          />
+          <el-link :href="yogaChart.image" target="_blank" type="primary" :underline="false" class="pm-yoga__open">看原图</el-link>
+        </el-col>
+      </el-row>
+    </el-card>
+
     <!-- 款号命名规则 -->
     <el-card shadow="never" class="pm-card">
       <template #header><span class="pm-card__title">款号命名规则</span></template>
@@ -201,7 +241,7 @@
 
 <script setup lang="ts">
   import ProductManualAPI from "@/api/temu/product-manual";
-  import type { ManualProduct, ProductManualData } from "@/api/temu/product-manual";
+  import type { ManualProduct, ProductManualData, YogaSizeChart } from "@/api/temu/product-manual";
   import {
     fetchCostPayload,
     decryptCosts,
@@ -237,6 +277,16 @@
     rules: [],
   };
   const data = ref<ProductManualData>(EMPTY);
+  const yogaChart = ref<YogaSizeChart | null>(null);
+
+  /** YOGA 表格：把 values 展开成 c0..cN，换行保留 */
+  const yogaRows = computed(() =>
+    (yogaChart.value?.rows || []).map((r) => {
+      const rec: Record<string, string> = { item: r.item };
+      r.values.forEach((v, i) => (rec[`c${i}`] = v));
+      return rec;
+    }),
+  );
 
   const factories = computed(() =>
     [...new Set(data.value.products.map((p) => p.factory).filter(Boolean))].sort(),
@@ -349,8 +399,9 @@
     loading.value = true;
     try {
       data.value = await ProductManualAPI.getProductManual();
-      // 顺手把成本密文拉下来（只有密文，没有金额明文）
+      // 顺手把成本密文和 YOGA 尺码表拉下来（都是静态 JSON）
       costPayload.value = await fetchCostPayload().catch(() => null);
+      yogaChart.value = await ProductManualAPI.getYogaSizeChart().catch(() => null);
     } catch (e: any) {
       ElMessage.error(e?.message || "加载产品手册失败");
     } finally {
@@ -472,6 +523,35 @@
   }
 
   .pm-rules :deep(.el-table__header th) { font-weight: 600; }
+
+  .pm-yoga {
+    &__item {
+      white-space: pre-line;
+      line-height: 1.5;
+      font-size: 12px;
+    }
+
+    &__table { margin-bottom: 8px; }
+
+    &__note {
+      margin: 0;
+      font-size: 12px;
+      color: var(--el-text-color-secondary);
+    }
+
+    &__img {
+      display: block;
+      width: 100%;
+      max-height: 420px;
+      border: 1px solid var(--el-border-color-lighter);
+      border-radius: 6px;
+    }
+
+    &__open {
+      margin-top: 6px;
+      font-size: 12px;
+    }
+  }
 
   .pm-detail {
     &__meta {

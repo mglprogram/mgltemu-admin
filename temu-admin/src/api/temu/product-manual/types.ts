@@ -45,3 +45,13 @@ export interface ProductManualData {
   /** 款号命名规则表（原样网格） */
   rules: string[][];
 }
+
+/** YOGA 通用尺码表（TTSA-10-YOGA），独立 JSON，不随产品明细重建 */
+export interface YogaSizeChart {
+  title: string;
+  image: string;
+  updatedAt: string;
+  note: string;
+  columns: string[];
+  rows: { item: string; values: string[] }[];
+}
