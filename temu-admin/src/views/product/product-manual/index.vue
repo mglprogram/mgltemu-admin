@@ -182,6 +182,12 @@
             />
           </el-table>
           <p class="pm-yoga__note">{{ yogaChart.note }}</p>
+          <div class="pm-yoga__cost">
+            <template v-if="unlocked">
+              <span><b>YOGA 成本</b> 黑白 {{ costs.YOGA?.bw ?? "—" }} / 彩色 {{ costs.YOGA?.color ?? "—" }}</span>
+            </template>
+            <span v-else class="pm-dim">🔒 成本列已加密，解锁后可见 YOGA 成本</span>
+          </div>
         </el-col>
         <el-col :xs="24" :md="11">
           <el-image
@@ -537,6 +543,16 @@
       margin: 0;
       font-size: 12px;
       color: var(--el-text-color-secondary);
+    }
+
+    &__cost {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: var(--el-fill-color-light);
+      font-size: 13px;
+
+      b { margin-right: 6px; color: var(--el-text-color-primary); }
     }
 
     &__img {
