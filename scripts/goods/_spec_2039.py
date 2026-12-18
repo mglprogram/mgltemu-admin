@@ -45,7 +45,7 @@ ATTRS = {
     "织造方式": "针织(含钩织、毛织面料)",
     "版型": "修身",
     "适用人群": "孕产妇",
-    "季节": ["春", "夏"],
+    "季节": "春天",   # 新 pipeline：季节单选；类目值用「春天」（无单独「春」）
     "面料纹理1": "光面",
     "里料纹理": "无里料/无内衬",
     "面料克重1（g/m²)": "180",
@@ -88,6 +88,8 @@ def main() -> int:
         "warehouses": ["恒信加州3", "加州三仓"],
         "title": TITLE,
         "title_en": TITLE,
+        # 新 pipeline 要求：materialImgUrl 必须显式独立 1:1 图（>=800x800, <=2MB）
+        "material_image": str(OUT / "8SetA_material.jpg").replace("\\", "/"),
         "freight_template_id": "HFT-17641354508533933163",
         "shipment_limit_hours": 48,
         "origin": {"countryShortName": "CN", "region2Id": 43000000000006},

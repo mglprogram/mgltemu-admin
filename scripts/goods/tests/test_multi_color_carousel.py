@@ -66,6 +66,8 @@ def _spec(n_color: int) -> dict:
         "sites": ["美国站"], "warehouses": ["恒信加州3"],
         "freight_template_id": "HFT-17641354508533933163",
         "size_template_id": 17595945918203,
+        # 新 pipeline：materialImgUrl 必须显式独立 1:1 素材图
+        "material_image": str(Path(__file__).with_name("_fixture_material_1x1.jpg")),
         "skcs": skcs,
         "attributes": copy.deepcopy(ATTRS),
     }

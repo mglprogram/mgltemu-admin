@@ -181,12 +181,22 @@ def build_properties(
         if not pdef:
             errors.append("类目模板里找不到属性: %r" % k)
             continue
+        pname = str(pdef["name"])   # 修复：下方 season/单选逻辑需要使用 pname
+        # Season is single-select; do not submit multiple slash-separated values.
+        if isinstance(raw_val, str) and ("\u5b63\u8282" in pname or "season" in _norm(pname)):
+            parts = [x.strip() for x in re.split(r"[/、,，|]", raw_val) if x.strip()]
+            if len(parts) > 1:
+                warns.append("\u5c5e\u6027\u300c\u5b63\u8282\u300d\u4e3a\u5355\u9009\uff0c\u5df2\u53d6\u7b2c\u4e00\u4e2a\u503c\u907f\u514d\u591a\u9009\u6821\u9a8c\u5931\u8d25")
+                raw_val = parts[0]
+        max_sel = pdef.get("maxSelectCount") or pdef.get("maxSelectNum") or pdef.get("maxSelect")
+        if isinstance(raw_val, list) and max_sel and int(max_sel) == 1 and len(raw_val) > 1:
+            warns.append("\u5c5e\u6027\u300c%s\u300d\u4e3a\u5355\u9009\uff0c\u5df2\u53d6\u7b2c\u4e00\u4e2a\u503c\u907f\u514d\u591a\u9009\u6821\u9a8c\u5931\u8d25" % pname)
+            raw_val = raw_val[:1]
         if pdef.get("isSale"):
             continue
         tpid = int(pdef["templatePid"])
         pid = int(pdef["pid"])
         ref_pid = int(pdef["refPid"])
-        pname = str(pdef["name"])
         filled_pids.add(tpid)
 
         # 1) 成分类字典：{聚酯纤维(涤纶）: 100}
@@ -809,9 +819,23 @@ def build_draft_save_payload(
         top_carousel = color_first
     else:
         top_carousel = all_carousel
-    mat_img = (_resolve_img(str(spec.get("material_image") or ""))
-               or (color_first[0] if color_first else "")
-               or (top_carousel[0] if top_carousel else ""))
+    # materialImgUrl must be an explicit independent 1:1 material image.
+    # Never fall back to carousel/color images (apparel carousel is 3:4).
+    material_ref = str(spec.get("material_image") or "").strip()
+    mat_img = _resolve_img(material_ref) if material_ref else ""
+    if not material_ref:
+        errors.append("\u7f3a\u5c11 material_image\uff1a\u5fc5\u987b\u63d0\u4f9b\u72ec\u7acb\u7684 1:1 \u7d20\u6750\u56fe\uff08>=800x800\uff0c<=2MB\uff09\uff0c\u7981\u6b62\u56de\u9000\u4f7f\u7528 3:4 \u8f6e\u64ad\u56fe")
+    else:
+        mp = Path(material_ref)
+        if mp.is_file():
+            try:
+                from PIL import Image
+                mw, mh = Image.open(mp).size
+                msize = mp.stat().st_size
+                if mw != mh or mw < 800 or mh < 800 or msize > 2 * 1024 * 1024:
+                    errors.append(f"material_image \u4e0d\u5408\u683c\uff1a\u9700 1:1\u3001>=800x800\u3001<=2MB\uff08\u5f53\u524d {mw}x{mh}\uff0c{msize} bytes\uff09")
+            except Exception as exc:
+                warns.append(f"\u65e0\u6cd5\u8bfb\u53d6 material_image \u5c3a\u5bf8\uff0c\u63d0\u4ea4\u524d\u8bf7\u786e\u8ba4 1:1 \u4e14 <=2MB\uff1a{exc}")
 
     payload: dict[str, Any] = {
         **cat_flat,
