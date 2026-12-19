@@ -241,6 +241,31 @@ def test_BE_single_store_direct_min():
     assert r["rows"]["BE"]["target"] == 3
 
 
+def test_BE_3star_no_sales_uses_own_ratio():
+    """2026-12-19 用户口径：BE 3 开头款不看销量/日均/台账，有仓内可发量就按 own×0.8。"""
+    for d, g, lv in [(0, 0, True), (None, None, False), (2.1, 50, True)]:
+        r = pool.allocate_v34_key(
+            ("3040a", "3b", "xs"), {"BE": dict(now=66, own=101, d=d)},
+            101, g, 0, ledger_valid=lv, be_ratio=Decimal("0.8"))
+        assert r["mode"] == "be_inventory"
+        assert r["rows"]["BE"]["target"] == 80
+    # own=0 -> 清零；现量为 0 -> 不动
+    r = pool.allocate_v34_key(("3040a", "3b", "xl"), {"BE": dict(now=5, own=0, d=0)},
+                              0, 0, 0, be_ratio=Decimal("0.8"))
+    assert r["rows"]["BE"]["target"] == 0 and r["rows"]["BE"]["action"] == "清零"
+    # 非 3 开头或非 BE：不走该分支
+    r = pool.allocate_v34_key(("2040a", "3b", "xs"), {"BE": dict(now=2, own=10, d=0)},
+                              10, 0, 0, be_ratio=Decimal("0.8"))
+    assert r["mode"] != "be_inventory"
+    r = pool.allocate_v34_key(("3040a", "3b", "xs"), {"BD": dict(now=2, own=10, d=0)},
+                              10, 0, 0, be_ratio=Decimal("0.8"))
+    assert r["mode"] != "be_inventory"
+    # 未启用 be_ratio：保持原有 blocked 行为
+    r = pool.allocate_v34_key(("3040a", "3b", "xs"), {"BE": dict(now=66, own=101, d=0)},
+                              101, 0, 0)
+    assert r["mode"] == "blocked"
+
+
 # ---------------------------------------------------------------- properties
 def _sample_rows(seed=0):
     rng = random.Random(seed)

@@ -737,7 +737,7 @@ def _v34_action(target, now: int) -> str:
 
 def allocate_v34_key(key, store_rows: dict, P, G, U=0,
                      ledger_valid: bool = True, ledger_reason: str = "",
-                     sum_tolerance=V34_TOL) -> dict:
+                     sum_tolerance=V34_TOL, be_ratio: Decimal | None = None) -> dict:
     """V3.4 单个「款-套系-尺码」的完整纯计算。
 
     store_rows: {store: {listed, skip, downlisted, forced_zero/pin0/hold,
@@ -752,6 +752,10 @@ def allocate_v34_key(key, store_rows: dict, P, G, U=0,
     返回 dict：mode / reason / P,G,U,D,R,E,B / F / positive_total / L /
     rows{store: {target, delta, action, own, now, d, d_status, skc_status,
                  round1, round2, eligible}}。
+
+    be_ratio：用户 2026-12-19 口径 —— BE 店 3 开头儿童款不看日均，有仓内可用
+    就按「本店可发上限 own × be_ratio（默认 0.8）」加库存；不依赖 G/d/台账。
+    只对域内仅 BE（BE-only）的 3 开头款生效，其它店铺/键不受影响。
     """
     rows = {}
     for st, raw in (store_rows or {}).items():
@@ -812,6 +816,36 @@ def allocate_v34_key(key, store_rows: dict, P, G, U=0,
     if not active:
         result["mode"] = "forced_zero" if forced else "skip_only"
         result["reason"] = "无正销量/可恢复受管店"
+        return result
+
+    # ---- BE 3 开头款：不看销量，有可发库存就加（2026-12-19 用户口径）----
+    _is_be3 = (len(rows) == 1 and "BE" in rows
+               and str(key[0]).startswith("3") and store_rows.get("BE") is not None
+               and be_ratio is not None)
+    if _is_be3:
+        r = rows["BE"]
+        try:
+            own_v = _v34_dec(r.get("own"), "own BE")
+            if own_v < 0:
+                raise ValueError("negative")
+            r["own_int"] = int(own_v.to_integral_value(rounding=ROUND_FLOOR))
+        except ValueError:
+            result["mode"] = "blocked"
+            result["reason"] = "own_invalid:BE"
+            _row_out("BE", None, False, result["reason"])
+            return result
+        result["mode"] = "be_inventory"
+        result["reason"] = "BE 3* 不看销量：own×%s（%s）" % (
+            str(be_ratio), "仓内可用即加")
+        if r["own_int"] <= 0:
+            result["reason"] = "BE 3* 仓内可用=0 → 清零"
+            _row_out("BE", 0, True, result["reason"])
+            return result
+        tgt = int((Decimal(r["own_int"]) * _v34_dec(be_ratio, "be_ratio")).to_integral_value(rounding=ROUND_FLOOR))
+        tgt = max(0, min(int(r["own_int"]), tgt))
+        result["B"] = tgt
+        result["P"] = r["own_int"]
+        _row_out("BE", tgt, True, result["reason"])
         return result
 
     # ---- 核心数据有效性：缺失/非法不填 0 ----

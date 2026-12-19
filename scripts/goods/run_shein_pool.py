@@ -126,10 +126,12 @@ def apply_v34_overlay(acts: list, key_results: dict, verbose: bool = True) -> li
     """把 V3.4 的 Key 结果合并进旧计划行。
 
     · store_demand / trim_only：V3.4 目标覆盖旧目标（含旧计划漏掉的零销量行）
+    · be_inventory：BE 3 开头款「有库存就加」（own×be_ratio），同样覆盖/补行
     · stockout / forced_zero：目标 0（hold/pin0 依然强制零）
     · blocked：只读离线认定的数据缺失 → 撤掉旧动作，target=now/不动，不写库
     · out_of_range / skip_only：保留旧路径结果（skip/下架仍不写）
     """
+    _overlay_modes = ("store_demand", "trim_only", "be_inventory")
     idx = {}
     for st, a in enumerate(acts):
         k = a.get("key") or sync.norm_key(a.get("seller") or "")
@@ -146,7 +148,7 @@ def apply_v34_overlay(acts: list, key_results: dict, verbose: bool = True) -> li
         rr = (res.get("rows") or {}).get(x["store"])
         if not rr:
             continue
-        if mode in ("store_demand", "trim_only"):
+        if mode in _overlay_modes:
             tmap = _v34_link_targets(rr)
             if x["seller"] not in tmap:
                 continue
@@ -173,10 +175,10 @@ def apply_v34_overlay(acts: list, key_results: dict, verbose: bool = True) -> li
     # 补上旧 build 没产出的行：V3.4 主模式恢复的零销量行、以及 hold/stockout 需要写的行
     for k, res in key_results.items():
         mode = res.get("mode")
-        if mode not in ("store_demand", "trim_only", "stockout", "forced_zero"):
+        if mode not in ("store_demand", "trim_only", "be_inventory", "stockout", "forced_zero"):
             continue
         for st, rr in (res.get("rows") or {}).items():
-            tmap = _v34_link_targets(rr) if mode in ("store_demand", "trim_only", "stockout", "forced_zero") else {}
+            tmap = _v34_link_targets(rr) if mode in ("store_demand", "trim_only", "be_inventory", "stockout", "forced_zero") else {}
             for l in rr.get("links") or []:
                 if l.get("skip") or l.get("downlisted"):
                     continue

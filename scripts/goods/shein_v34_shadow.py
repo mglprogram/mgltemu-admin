@@ -256,6 +256,12 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
     out_dir.mkdir(parents=True, exist_ok=True)
     stores = [str(s).strip().upper() for s in stores if str(s).strip()]
     cfg = pool.load_config(pool_config)
+    # 用户 2026-12-19：BE 店铺 3 开头儿童款不看销量，有仓内可用就加（own×80%）
+    be_ratio_raw = cfg.get("be_ratio", "0.8") if str(cfg.get("be_ratio", "0.8")) not in ("", None) else "0.8"
+    try:
+        be_ratio = Decimal(str(be_ratio_raw))
+    except Exception:  # noqa: BLE001
+        be_ratio = Decimal("0.8")
 
     # ---- 快照时效/时差（只读元数据） ----
     snap = _snapshot_info()
@@ -527,7 +533,7 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
             res["U"] = None
         elif not snapshot_ok:
             res = pool.allocate_v34_key(key, per, P, G, U, ledger_valid=ledger_valid,
-                                        ledger_reason=ledger_reason)
+                                        ledger_reason=ledger_reason, be_ratio=be_ratio)
             res["mode"] = "blocked"
             res["reason"] = "snapshot_invalid:" + snapshot_reason
             for r in res["rows"].values():
@@ -537,7 +543,7 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
                 r["reason"] = res["reason"]
         elif any(r.get("avail_missing") for r in per.values()):
             res = pool.allocate_v34_key(key, per, P, G, U, ledger_valid=ledger_valid,
-                                        ledger_reason=ledger_reason)
+                                        ledger_reason=ledger_reason, be_ratio=be_ratio)
             res["mode"] = "blocked"
             res["reason"] = "online_now_missing"
             for r in res["rows"].values():
@@ -547,7 +553,7 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
                 r["reason"] = res["reason"]
         else:
             res = pool.allocate_v34_key(key, per, P, G, U, ledger_valid=ledger_valid,
-                                        ledger_reason=ledger_reason)
+                                        ledger_reason=ledger_reason, be_ratio=be_ratio)
         res["skc_status"] = {s: per[s].get("skc_status", "") for s in per}
         key_results[key] = res
         for st in sorted(res["rows"]):
