@@ -115,16 +115,20 @@ def resolve_account(user: str | None = None, pwd: str | None = None,
 
     if not force_14450:
         return got
-    if str(got[0]).strip() == PW_REQUIRED_USER:
-        return got
 
-    # —— 自动切换：不是豪2 → 找 accounts["14450"] 的凭证 ——
+    # ★ 2026-12-19：force_14450 时**始终以账号文件 accounts["14450"] 为准**。
+    #   原因：用户级环境变量 PW_USER/PW_PASS 改动后，已经运行的 DSH 主进程
+    #   （12-16 启动）及它派生的定时任务继承的是**旧密码**，导致 12-19 19:05
+    #   SHEIN-Stock-Sync 登录失败 rc=3（新密码其实已写进用户级 env 和文件）。
+    #   账号文件(.gitignore)是唯一事实来源：改一次文件立即生效，不受进程环境缓存影响。
+    #   环境变量只在该文件缺失/无效时兜底（保持向后兼容）。
     d = _load_account_file()
     acc = (d.get("accounts") or {}).get(PW_REQUIRED_KEY) or {}
     if acc.get("user") and (acc.get("password") or acc.get("pass")):
-        print("[pw] 当前账号 %r 不是 %s，自动切换成 %s（%s）"
-              % (got[0], PW_REQUIRED_USER, acc.get("user"), PW_REQUIRED_KEY), flush=True)
         return acc["user"], acc.get("password") or acc.get("pass")
+    if str(got[0]).strip() == PW_REQUIRED_USER:
+        return got
+    # —— 文件里没有 14450 → 非豪2 报错，不带着错误账号去抓 ——
     raise PWError(
         "当前帕沃尔账号是 %r，不是 %s；账号文件里也没有 accounts[%r] 可用于自动切换。"
         "请补上：\"accounts\": {\"%s\": {\"user\": \"%s\", \"password\": \"...\"}}"
