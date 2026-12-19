@@ -262,6 +262,9 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
         be_ratio = Decimal(str(be_ratio_raw))
     except Exception:  # noqa: BLE001
         be_ratio = Decimal("0.8")
+    # 用户 2026-12-19「零销量探索版」：BD/BAN/BS 的 G=0 款按统一探索池分配
+    zcfg = cfg.get("zero_sales") if isinstance(cfg.get("zero_sales"), dict) else None
+    zero_on = bool((zcfg or {}).get("enabled", True))
 
     # ---- 快照时效/时差（只读元数据） ----
     snap = _snapshot_info()
@@ -533,7 +536,8 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
             res["U"] = None
         elif not snapshot_ok:
             res = pool.allocate_v34_key(key, per, P, G, U, ledger_valid=ledger_valid,
-                                        ledger_reason=ledger_reason, be_ratio=be_ratio)
+                                        ledger_reason=ledger_reason, be_ratio=be_ratio,
+                                        zero_cfg=(zcfg if zero_on else None))
             res["mode"] = "blocked"
             res["reason"] = "snapshot_invalid:" + snapshot_reason
             for r in res["rows"].values():
@@ -543,7 +547,8 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
                 r["reason"] = res["reason"]
         elif any(r.get("avail_missing") for r in per.values()):
             res = pool.allocate_v34_key(key, per, P, G, U, ledger_valid=ledger_valid,
-                                        ledger_reason=ledger_reason, be_ratio=be_ratio)
+                                        ledger_reason=ledger_reason, be_ratio=be_ratio,
+                                        zero_cfg=(zcfg if zero_on else None))
             res["mode"] = "blocked"
             res["reason"] = "online_now_missing"
             for r in res["rows"].values():
@@ -553,7 +558,8 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
                 r["reason"] = res["reason"]
         else:
             res = pool.allocate_v34_key(key, per, P, G, U, ledger_valid=ledger_valid,
-                                        ledger_reason=ledger_reason, be_ratio=be_ratio)
+                                        ledger_reason=ledger_reason, be_ratio=be_ratio,
+                                        zero_cfg=(zcfg if zero_on else None))
         res["skc_status"] = {s: per[s].get("skc_status", "") for s in per}
         key_results[key] = res
         for st in sorted(res["rows"]):

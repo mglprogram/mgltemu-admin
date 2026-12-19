@@ -680,6 +680,119 @@ def _v34_zero_hash(key, store: str) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+# ======================================================================
+# 零销量探索池（2026-12-19「零销量探索版」文档 §4.2A / §10）
+# 适用：BD/BAN/BS 的 G≤0 或 G 无效款码 —— 有仓内可用就按**统一探索池**
+# 分配库存，不能每店各挂 own×0.8（共用同一实物池，会重复挂、超卖）。
+# ======================================================================
+V34_ZERO_DEFAULT = dict(
+    ratio=0.20, max_ratio=0.30, safety_ratio=0.10, min_pool=5,
+    store_cap_ratio=0.10, store_cap_abs_ratio=0.50, base_add=5,
+    observe_days=7, retain_ratio=0.50,
+    default_weights={"BD": 0.40, "BAN": 0.35, "BS": 0.25},
+)
+
+
+def zero_sales_exploration(key, P, U, rows: dict, cfg: dict | None = None,
+                           history: dict | None = None) -> dict:
+    """BD/BAN/BS 零销量探索池分配（纯计算，不写库）。
+
+    rows: {store: {now, own, ...}}，只传 BD/BAN/BS 的受管店。
+    返回 dict：mode / reason / safety / pool / caps / score / target {store:int}。
+
+    探索池是整款共享预算：Σtarget ≤ pool ≤ P−U−safety；单店 ≤ own_i 且
+    ≤ store_cap；先给每店保底 base_add（默认5），余量按探索评分最大余数法分。
+    """
+    c = dict(V34_ZERO_DEFAULT)
+    for k, v in (cfg or {}).items():
+        if k == "default_weights":
+            c[k] = dict(v)
+        else:
+            c[k] = v
+    p = _v34_dec(P, "P")
+    u = _v34_dec(U, "U")
+    if p <= 0:
+        return dict(mode="stockout", reason="P<=0", pool=0, target={})
+    safety = max(int((p * _v34_dec(c["safety_ratio"])).to_integral_value(rounding=ROUND_CEILING)),
+                 int(c["min_pool"]))
+    base_pool = int((p * _v34_dec(c["ratio"])).to_integral_value(rounding=ROUND_FLOOR))
+    nows = {s: max(0, int((r.get("now") or 0))) for s, r in rows.items()}
+    if sum(nows.values()) > 0:
+        pool = min(base_pool, int((p * _v34_dec(c["max_ratio"])).to_integral_value(rounding=ROUND_FLOOR)))
+    else:
+        pool = base_pool
+    pool = min(pool, max(0, int(p) - int(u) - safety))
+    if pool <= 0:
+        return dict(mode="blocked", reason="探索池<=0（安全余量/占用后无余量）",
+                    safety=safety, pool=0, target={s: nows[s] for s in rows})
+
+    own = {}
+    for s, r in rows.items():
+        try:
+            ov = _v34_dec(r.get("own"), "own %s" % s)
+            own[s] = max(0, int(ov.to_integral_value(rounding=ROUND_FLOOR)))
+        except ValueError:
+            own[s] = 0
+    eligible = [s for s in rows if own[s] > 0]
+    if not eligible:
+        return dict(mode="blocked", reason="无可发库存 own>0 的店",
+                    safety=safety, pool=pool, target={s: nows[s] for s in rows})
+
+    cap_floor = max(int(c["base_add"]), int((p * _v34_dec(c["store_cap_ratio"])).to_integral_value(rounding=ROUND_FLOOR)))
+    cap_abs = int((p * _v34_dec(c["store_cap_abs_ratio"])).to_integral_value(rounding=ROUND_FLOOR))
+    caps = {s: max(0, min(own[s], cap_floor, cap_abs)) for s in eligible}
+
+    # 探索评分：历史权重/线上缺口/款式覆盖/店铺优先级，缺数据用默认店铺权重
+    hist = history or {}
+    def score_of(s):
+        w = c["default_weights"].get(s, 0.25)
+        h = _v34_dec(hist.get(s, {}).get("historical_weight", w) if isinstance(hist.get(s), dict) else w, "hist")
+        gap = _v34_dec(hist.get(s, {}).get("online_gap_weight", 0) if isinstance(hist.get(s), dict) else 0, "gap")
+        cov = _v34_dec(hist.get(s, {}).get("style_coverage_weight", 0) if isinstance(hist.get(s), dict) else 0, "cov")
+        pri = _v34_dec(hist.get(s, {}).get("priority_weight", w) if isinstance(hist.get(s), dict) else w, "pri")
+        return _v34_dec("0.40") * h + _v34_dec("0.25") * gap + _v34_dec("0.20") * cov + _v34_dec("0.15") * pri
+    score = {s: score_of(s) for s in eligible}
+
+    # 稳定排序：评分降序，平局按 SHA256(key|店)，再按店名
+    def stable(s):
+        return (-score[s], _v34_zero_hash(key, s), s)
+
+    target = {s: 0 for s in eligible}
+    # ① 每店每尺码先给保底 base_add（严格受 pool 限制：不能因保底超探索池）
+    for s in sorted(eligible, key=stable):
+        add = max(0, min(int(c["base_add"]), own[s], caps[s], pool - sum(target.values())))
+        target[s] += add
+        if sum(target.values()) >= pool:
+            break
+    # ② 剩余按评分最大余数法分，不超 cap
+    left = pool - sum(target.values())
+    if left > 0:
+        active = [s for s in eligible if target[s] < caps[s] and score[s] > 0]
+        if active:
+            total_w = sum(score[s] for s in active)
+            raw = {s: left * score[s] / total_w for s in active}
+            for s in active:
+                target[s] += min(int(Decimal(str(raw[s])).to_integral_value(rounding=ROUND_FLOOR)), caps[s] - target[s])
+            rem = left - sum(int(Decimal(str(raw[s])).to_integral_value(rounding=ROUND_FLOOR)) for s in active)
+            for s in sorted(active, key=lambda x: (-(raw[x] - int(Decimal(str(raw[x])).to_integral_value(rounding=ROUND_FLOOR))), stable(x))):
+                if rem <= 0:
+                    break
+                if target[s] < caps[s]:
+                    target[s] += 1
+                    rem -= 1
+
+    # ③ 已有线上库存不强清：目标 ≥ min(now, cap)
+    final = {}
+    for s in rows:
+        t = target.get(s, 0)
+        if s in eligible:
+            t = max(t, min(nows[s], caps[s]))
+        final[s] = max(0, min(t, own.get(s, 0)))
+    return dict(mode="zero_exploration", reason="G<=0/无效：统一探索池保底+评分分配",
+                safety=safety, pool=pool, caps=caps, score={s: str(score[s]) for s in score},
+                target=final, sum_target=sum(final.values()))
+
+
 def v34_zero_allocate(key, caps: dict, now: dict, leftover: int) -> dict:
     """V3.4 §4 第二轮：确认零销量店基础库存逐层分配。
 
@@ -737,7 +850,8 @@ def _v34_action(target, now: int) -> str:
 
 def allocate_v34_key(key, store_rows: dict, P, G, U=0,
                      ledger_valid: bool = True, ledger_reason: str = "",
-                     sum_tolerance=V34_TOL, be_ratio: Decimal | None = None) -> dict:
+                     sum_tolerance=V34_TOL, be_ratio: Decimal | None = None,
+                     zero_cfg: dict | None = None) -> dict:
     """V3.4 单个「款-套系-尺码」的完整纯计算。
 
     store_rows: {store: {listed, skip, downlisted, forced_zero/pin0/hold,
@@ -869,22 +983,42 @@ def allocate_v34_key(key, store_rows: dict, P, G, U=0,
         return result
 
     try:
-        g_dec = _v34_dec(G, "G")
-        if g_dec <= 0:
-            raise ValueError("G<=0")
-    except ValueError as exc:
-        result["mode"] = "blocked"
-        result["reason"] = "G_invalid:%s" % exc
-        for s in active:
-            _row_out(s, None, False, result["reason"])
-        return result
-    try:
         u_dec = _v34_dec(U, "U")
         if u_dec < 0:
             raise ValueError("U negative")
     except ValueError as exc:
         result["mode"] = "blocked"
         result["reason"] = "U_invalid:%s" % exc
+        for s in active:
+            _row_out(s, None, False, result["reason"])
+        return result
+
+    # G 无效或 <=0 → 零销量探索池（仅 BD/BAN/BS 成人店；文档 §4.2A/§10）
+    g_dec = None
+    try:
+        gv = _v34_dec(G, "G")
+        if gv > 0:
+            g_dec = gv
+    except ValueError:
+        g_dec = None
+    if g_dec is None:
+        all_adult = all(s in ("BD", "BAN", "BS") for s in active)
+        if zero_cfg is not None and all_adult:
+            ex = zero_sales_exploration(key, p_int, u_dec,
+                                        {s: rows[s] for s in active}, zero_cfg)
+            result["mode"] = ex["mode"]
+            result["reason"] = ex["reason"] + " (G=%s)" % ("缺失" if G is None else str(G))
+            result["P"] = p_int
+            result["U"] = u_dec
+            result["B"] = ex.get("pool")
+            result["safety"] = ex.get("safety")
+            result["caps"] = ex.get("caps")
+            result["score"] = ex.get("score")
+            for s in active:
+                _row_out(s, ex["target"].get(s, 0), True, result["reason"])
+            return result
+        result["mode"] = "blocked"
+        result["reason"] = "G_invalid:%s" % ("missing" if G is None else str(G))
         for s in active:
             _row_out(s, None, False, result["reason"])
         return result

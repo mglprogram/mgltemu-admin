@@ -131,7 +131,7 @@ def apply_v34_overlay(acts: list, key_results: dict, verbose: bool = True) -> li
     · blocked：只读离线认定的数据缺失 → 撤掉旧动作，target=now/不动，不写库
     · out_of_range / skip_only：保留旧路径结果（skip/下架仍不写）
     """
-    _overlay_modes = ("store_demand", "trim_only", "be_inventory")
+    _overlay_modes = ("store_demand", "trim_only", "be_inventory", "zero_exploration")
     idx = {}
     for st, a in enumerate(acts):
         k = a.get("key") or sync.norm_key(a.get("seller") or "")
@@ -175,10 +175,10 @@ def apply_v34_overlay(acts: list, key_results: dict, verbose: bool = True) -> li
     # 补上旧 build 没产出的行：V3.4 主模式恢复的零销量行、以及 hold/stockout 需要写的行
     for k, res in key_results.items():
         mode = res.get("mode")
-        if mode not in ("store_demand", "trim_only", "be_inventory", "stockout", "forced_zero"):
+        if mode not in ("store_demand", "trim_only", "be_inventory", "zero_exploration", "stockout", "forced_zero"):
             continue
         for st, rr in (res.get("rows") or {}).items():
-            tmap = _v34_link_targets(rr) if mode in ("store_demand", "trim_only", "be_inventory", "stockout", "forced_zero") else {}
+            tmap = _v34_link_targets(rr) if mode in ("store_demand", "trim_only", "be_inventory", "zero_exploration", "stockout", "forced_zero") else {}
             for l in rr.get("links") or []:
                 if l.get("skip") or l.get("downlisted"):
                     continue
@@ -411,6 +411,23 @@ def main(argv=None) -> int:
             print("[③ V3.4] ✗ 实时线上库存查询失败：%s → 本轮不写库存" % vres["live_error"], flush=True)
             return 3
         acts = apply_v34_overlay(acts, vres["_key_results"], verbose=True)
+        # 零销量探索台账：plan 前做 7 天复核（有销量转 V3.4 / 无销量有曝光保留50% / 无曝光降到1件）
+        # 复核结果在下一轮重算里体现；本轮先记录探索起始/更新目标。
+        try:
+            import shein_zero_explore_ledger as zel  # noqa: PLC0415
+            zrev = zel.review_exploration()
+            if zrev:
+                print("[③ 零销量探索] 7天复核 %d 条：%s"
+                      % (len(zrev), dict(__import__("collections").Counter(zrev.values()))), flush=True)
+            zrows = [dict(store=x["store"], key=x.get("key"), seller=x["seller"], sku=x["sku"],
+                          target=x["target"], now=x["now"])
+                     for x in acts if str(x.get("mode", "")).startswith("v34_zero_exploration")]
+            if zrows:
+                zrec = zel.record_exploration(zrows)
+                print("[③ 零销量探索] 台账记录：新增 %d / 更新 %d / 共 %d"
+                      % (zrec["added"], zrec["updated"], zrec["total"]), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("[③ 零销量探索] ⚠ 台账处理失败：%s" % str(e)[:140], flush=True)
     else:
         print("[③ alloc] --strategy old：完全沿用旧策略，不叠加 V3.4", flush=True)
 

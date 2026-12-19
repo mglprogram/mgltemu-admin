@@ -445,3 +445,69 @@ def test_strict_ledger_negative_nonfinite_invalid(tmp_path):
     assert d["BD"][("1040", "5seta", "l")]["status"] == "invalid"
     assert d["BD"][("1040", "5seta", "xl")]["status"] == "ok"
     assert d["BD"][("1040", "5seta", "xl")]["value"] == 0
+
+
+# ---------------------------------------------------------------- 零销量探索池
+def test_zero_sales_exploration_basic_and_caps():
+    """文档 §4.2A：G=0 款按统一探索池，先每店保底5件，单店不超 cap，合计不超 pool。"""
+    rows = {
+        "BD": dict(now=0, own=100),
+        "BAN": dict(now=0, own=100),
+        "BS": dict(now=0, own=100),
+    }
+    ex = pool.zero_sales_exploration(("102105", "6seta", "s"), 100, 0, rows)
+    assert ex["mode"] == "zero_exploration"
+    # safety=max(ceil(100*0.1),5)=10; pool=min(floor(100*0.2)=20, 100-0-10=90)=20
+    assert ex["safety"] == 10 and ex["pool"] == 20
+    assert sum(ex["target"].values()) <= 20
+    assert all(0 <= v <= 100 for v in ex["target"].values())
+    # 每店都有保底 5
+    assert all(v >= 5 for v in ex["target"].values())
+
+
+def test_zero_sales_exploration_existing_online_lower_cap():
+    """已有线上库存 → 探索池上限 30%；目标不低于 min(now,cap)（不强清）。"""
+    rows = {"BD": dict(now=20, own=100), "BAN": dict(now=0, own=100), "BS": dict(now=0, own=100)}
+    ex = pool.zero_sales_exploration(("102105", "6seta", "s"), 100, 0, rows)
+    assert ex["pool"] <= 30
+    assert ex["target"]["BD"] >= min(20, ex["caps"]["BD"])
+    assert sum(ex["target"].values()) <= ex["pool"] + 20  # BD 保留现量不占新增池
+
+
+def test_zero_sales_exploration_no_own_blocked():
+    rows = {"BD": dict(now=0, own=0), "BAN": dict(now=0, own=0)}
+    ex = pool.zero_sales_exploration(("x", "y", "s"), 100, 0, rows)
+    assert ex["mode"] == "blocked" or all(v == 0 for v in ex["target"].values())
+
+
+def test_allocate_v34_key_zero_sales_routes_to_exploration():
+    """G=0 的成人店 Key 走 explore 分支，不再 blocked；G>0 仍走 V3.4。"""
+    zcfg = dict(pool.V34_ZERO_DEFAULT)
+    rows = {"BD": dict(now=0, own=100, d=0), "BAN": dict(now=0, own=100, d=0), "BS": dict(now=0, own=100, d=0)}
+    r = pool.allocate_v34_key(("102105", "6seta", "s"), rows, 100, 0, 0,
+                              zero_cfg=zcfg)
+    assert r["mode"] == "zero_exploration"
+    assert all(r["rows"][s]["target"] >= 5 for s in rows)
+    # 未启用 zero_cfg：仍 blocked
+    r2 = pool.allocate_v34_key(("102105", "6seta", "s"), rows, 100, 0, 0)
+    assert r2["mode"] == "blocked"
+    # G>0 且 1<=D<=3：仍走 V3.4
+    r3 = pool.allocate_v34_key(("102105", "6seta", "s"), rows, 60, 30, 0, zero_cfg=zcfg)
+    assert r3["mode"] == "store_demand"
+
+
+def test_zero_exploration_pool_never_exceeds_safety_and_own():
+    import random
+    rng = random.Random(7)
+    for i in range(60):
+        P = rng.choice([10, 30, 60, 100, 200, 500])
+        U = rng.choice([0, 0, 5, int(P * 0.2)])
+        rows = {s: dict(now=rng.choice([0, 5, 20]), own=rng.choice([0, 5, 30, 100]))
+                for s in ("BD", "BAN", "BS")}
+        ex = pool.zero_sales_exploration(("x", "y", "z"), P, U, rows)
+        if ex["mode"] == "zero_exploration":
+            assert sum(ex["target"].values()) <= ex["pool"] + sum(
+                min(rows[s]["now"], ex["caps"].get(s, 0)) for s in rows)
+            for s, v in ex["target"].items():
+                assert 0 <= v <= rows[s]["own"]
+                assert v <= ex["caps"].get(s, 0)
