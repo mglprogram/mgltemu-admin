@@ -793,6 +793,114 @@ def zero_sales_exploration(key, P, U, rows: dict, cfg: dict | None = None,
                 target=final, sum_target=sum(final.values()))
 
 
+def reconcile_shared_sources(key_results: dict, recipes_by_target: dict,
+                             panel: dict) -> dict:
+    """跨 Key 同源实物联合校验（2026-12-19 文档 §4.2A/§10 上线必需）。
+
+    多个零销量目标款（如 102105-6SetA/B/C）拆解自同一组件（3BHL/3BGR）时，
+    各自独立按 own 挂会把同一批组件重复挂出。本函数按**源组件实物库存**
+    统一约束：Σ(目标款配额 × 组件用量) ≤ 源组件可发库存；超限则按比例削减
+    目标款配额（floor + 最大余数补余），并返回每个冲突的说明。
+
+    recipes_by_target: {style_key(2元组): [ [(comp_key(2元组), qty), ...], ... ]}
+    panel: 原始面板（取源组件 total 作为实物库存，不重复计算）
+    返回 {key: 调整后的 target dict}（只含被调整的 key）。
+    """
+    # 只处理 zero_exploration 结果
+    zero_keys = [k for k, r in key_results.items() if r.get("mode") == "zero_exploration"]
+    if not zero_keys or not recipes_by_target:
+        return {}
+
+    # 先把每个目标款的店级 target 汇总成一个整数（多店共享同一实物，按款总计校验）
+    key_target = {}
+    for k in zero_keys:
+        q = sum(int(v.get("target") or 0) for v in key_results[k]["rows"].values())
+        if q > 0:
+            key_target[k] = q
+    if not key_target:
+        return {}
+
+    # source -> [(target_key, qty_per_unit)]
+    source_users = defaultdict(list)
+    for k, q in key_target.items():
+        style = (k[0], k[1])
+        recipe_sets = recipes_by_target.get(style) or []
+        if not recipe_sets:
+            continue
+        # 多条配方时取「组件用量最小」的那条（按最宽松的实物约束）
+        best = min(recipe_sets, key=lambda rs: sum(qt for _, qt in rs))
+        for comp, qt in best:
+            source_users[comp].append((k, int(qt)))
+
+    # 逐 source 校验并削减
+    scale = {}          # key -> (numerator, denominator) 最大约束比例
+    notes = {}
+    for src, users in source_users.items():
+        avail = float((panel.get((src[0], src[1], "")) or {}).get("total") or 0)
+        # 面板按尺码存，组件实物取该款所有尺码 total 之和
+        if avail <= 0:
+            avail = sum(float(rv.get("total") or 0)
+                        for (pc, pv, ps), rv in panel.items()
+                        if (pc, pv) == src)
+        need = sum(q * qt for k, qt in users for q in [key_target[k]])
+        if need <= avail or avail <= 0:
+            continue
+        # 按各用户消耗占比缩放；ratio = avail / need
+        ratio = avail / need
+        for k, qt in users:
+            old = scale.get(k, (1.0, 1.0))
+            new = (old[0] * ratio, old[1])
+            if new[0] < old[0]:
+                scale[k] = new
+                notes[k] = "源 %s-%s 组件不足（需%d/ avail%d，比例%.3f）" % (
+                    src[0], src[1], int(need), int(avail), ratio)
+
+    if not scale:
+        return {}
+
+    adjusted = {}
+    for k, (num, den) in scale.items():
+        old_q = key_target[k]
+        new_q = int(Decimal(str(old_q * num / den)).to_integral_value(rounding=ROUND_FLOOR))
+        new_q = max(0, min(old_q, new_q))
+        if new_q == old_q:
+            continue
+        # 按比例把款级目标拆回各店（按原目标占比，保持单店≤own）
+        rows = key_results[k]["rows"]
+        raw = {s: (int(v.get("target") or 0), v) for s, v in rows.items()}
+        total_old = sum(t for t, _ in raw.values())
+        if total_old <= 0:
+            continue
+        alloc = {}
+        for s, (t, v) in raw.items():
+            alloc[s] = int(Decimal(str(new_q * t / total_old)).to_integral_value(rounding=ROUND_FLOOR))
+        # 余数给占比最大的店
+        rem = new_q - sum(alloc.values())
+        for s, (t, v) in sorted(raw.items(), key=lambda kv: -kv[1][0]):
+            if rem <= 0:
+                break
+            own_v = v.get("own")
+            cap = int(own_v) if own_v is not None else 10 ** 9
+            if alloc[s] < cap:
+                alloc[s] += 1
+                rem -= 1
+        # 单店不超 own
+        for s, (t, v) in raw.items():
+            own_v = v.get("own")
+            if own_v is not None:
+                alloc[s] = min(alloc[s], int(own_v))
+        adjusted[k] = alloc
+        # 直接写回 rows（调用方可选择忽略返回值，但结果必须生效）
+        for s, tgt in alloc.items():
+            if s in key_results[k]["rows"]:
+                key_results[k]["rows"][s]["target"] = tgt
+                key_results[k]["rows"][s]["delta"] = tgt - int(key_results[k]["rows"][s].get("now") or 0)
+                key_results[k]["rows"][s]["action"] = _v34_action(tgt, int(key_results[k]["rows"][s].get("now") or 0))
+        key_results[k]["shared_source_adjusted"] = notes.get(k, "")
+        key_results[k]["target_before_reconcile"] = total_old
+    return adjusted
+
+
 def v34_zero_allocate(key, caps: dict, now: dict, leftover: int) -> dict:
     """V3.4 §4 第二轮：确认零销量店基础库存逐层分配。
 

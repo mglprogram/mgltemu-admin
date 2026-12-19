@@ -143,6 +143,42 @@ def current_targets() -> dict:
     return out
 
 
+def build_review_inputs(goods_path: Path | None = None) -> tuple:
+    """从 shein-goods.json 构建 7 天复核的 (sales_by_key, exposure_by_key)。
+
+    sales_by_key: {(store, (code,variant,size)): sales7} —— SHEIN 每店每 SKU 7 天销量；
+    exposure_by_key: 暂无 SHEIN 曝光/访问数据源 → 返回 {}。
+      复核时 exposure=0 ⇒ 无销量款按「无销量无曝光」降到 1 件（文档 §10.5 默认）。
+      若后续接入曝光数据，可在此函数合成。
+    """
+    import sys  # noqa: PLC0415
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import shein_stock_sync as sync  # noqa: PLC0415
+
+    p = goods_path or (ROOT / "temu-admin" / "public" / "data" / "shein-goods.json")
+    sales = {}
+    if p.exists():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            for store, sv in (data.get("stores") or {}).items():
+                st = str(store).upper()
+                for item in sv.get("items") or []:
+                    for sz in item.get("sizes") or []:
+                        supplier = str(sz.get("supplierSku") or sz.get("skuName") or "")
+                        k = sync.norm_key(supplier)
+                        if not k:
+                            continue
+                        try:
+                            v = float(sz.get("sales7") or 0)
+                        except (TypeError, ValueError):
+                            v = 0
+                        ident = (st, k)
+                        sales[ident] = sales.get(ident, 0) + v
+        except Exception:  # noqa: BLE001
+            pass
+    return sales, {}
+
+
 if __name__ == "__main__":
     import argparse
     ap = argparse.ArgumentParser(description="零销量探索台账与 7 天复核")

@@ -415,7 +415,8 @@ def main(argv=None) -> int:
         # 复核结果在下一轮重算里体现；本轮先记录探索起始/更新目标。
         try:
             import shein_zero_explore_ledger as zel  # noqa: PLC0415
-            zrev = zel.review_exploration()
+            zsales, zexpo = zel.build_review_inputs()
+            zrev = zel.review_exploration(sales_by_key=zsales, exposure_by_key=zexpo)
             if zrev:
                 print("[③ 零销量探索] 7天复核 %d 条：%s"
                       % (len(zrev), dict(__import__("collections").Counter(zrev.values()))), flush=True)

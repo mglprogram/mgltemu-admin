@@ -511,3 +511,54 @@ def test_zero_exploration_pool_never_exceeds_safety_and_own():
             for s, v in ex["target"].items():
                 assert 0 <= v <= rows[s]["own"]
                 assert v <= ex["caps"].get(s, 0)
+
+
+def test_shared_source_reconcile_no_double_allocation():
+    """同源组件：6setA/B/C 都拆自 3BHL，组件只有 30 件时不能各挂 20。"""
+    panel = {}
+    comp = ("102105", "3bhl")
+    for sz in ("s", "m", "l", "xl", "xxl"):
+        panel[(comp[0], comp[1], sz)] = dict(total=6.0)   # 合计 30
+    recipes = {
+        ("102105", "6seta"): [[(comp, 1)]],
+        ("102105", "6setb"): [[(comp, 1)]],
+        ("102105", "6setc"): [[(comp, 1)]],
+    }
+    kr = {}
+    for style in ("6seta", "6setb", "6setc"):
+        k = ("102105", style, "s")
+        kr[k] = dict(mode="zero_exploration", rows={
+            "BD": dict(target=20, now=0, own=100),
+            "BS": dict(target=10, now=0, own=100),
+        })
+    adj = pool.reconcile_shared_sources(kr, recipes, panel)
+    # 三个目标款共挂 90 件，组件只有 30 → 应削减到合计 ≤ 30
+    after = sum(sum(v["target"] for v in kr[k]["rows"].values()) for k in kr)
+    assert after <= 30
+    assert adj  # 有调整
+
+
+def test_zero_explore_ledger_record_review(tmp_path):
+    """台账记录幂等 + 7 天复核降级（无销量无曝光 → 1件）。"""
+    import json
+    import shein_zero_explore_ledger as zel
+    old = zel.LEDGER
+    zel.LEDGER = tmp_path / "explore.json"
+    try:
+        rows = [dict(store="BD", key=("102105", "6seta", "s"), seller="BD-102105-6SetA-S",
+                     sku="s1", target=20, now=0)]
+        r1 = zel.record_exploration(rows)
+        r2 = zel.record_exploration(rows)
+        assert r1["added"] == 1 and r2["added"] == 0 and r2["updated"] == 1
+        # 未到 7 天：不复核
+        assert zel.review_exploration() == {}
+        # 手动把起始日改成 8 天前
+        d = json.loads(zel.LEDGER.read_text(encoding="utf-8"))
+        d["items"][0]["exploration_start_at"] = "2026-01-01"
+        zel.LEDGER.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+        acts = zel.review_exploration()   # sales/exposure 全空 → minimal
+        assert acts.get(("BD", ("102105", "6seta", "s"))) == "minimal"
+        cur = zel.current_targets()
+        assert cur.get(("BD", ("102105", "6seta", "s"))) <= 1
+    finally:
+        zel.LEDGER = old

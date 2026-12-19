@@ -582,6 +582,24 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
             rr["links"] = per[st].get("links") or []
             flat.append(rr)
 
+    # ---- 跨 Key 同源实物联合校验（共享组件不重复挂，2026-12-19 上线必需） ----
+    if zero_on and rules_ok:
+        adjusted = pool.reconcile_shared_sources(key_results, rules_ok, raw_panel)
+        if adjusted:
+            print("[v34] 同源组件联合校验：调整 %d 个 Key" % len(adjusted), flush=True)
+            for k, alloc in adjusted.items():
+                # 同步 key_results 的 rows target 与 flat 对应行
+                for st, tgt in alloc.items():
+                    if st in key_results[k]["rows"]:
+                        key_results[k]["rows"][st]["target"] = tgt
+                for rr in flat:
+                    if tuple(rr.get("key") or ()) == tuple(k) and rr["store"] in alloc:
+                        rr["target"] = alloc[rr["store"]]
+                        rr["delta"] = alloc[rr["store"]] - rr["now"]
+                        rr["action"] = pool._action(alloc[rr["store"]], rr["now"])
+                        rr["note"] = (str(rr.get("reason") or "") + "；" +
+                                      str(key_results[k].get("shared_source_adjusted") or "同源组件削减"))
+
     # ---- 旧策略对照（仅读最近一份计划表，不改它） ----
     old_map, old_file = ({}, "")
     if compare_plan:
