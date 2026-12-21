@@ -41,10 +41,32 @@ from __future__ import annotations
 import glob
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
 import time
+
+
+def _shield_console_signals() -> None:
+    """主进程也忽略控制台 Ctrl+C / Ctrl+Break（无人值守发货链）。
+
+    ★★ 2026-12-21 根因修复（真机：04:00 那班 04:16 被打断，7 店只跑完 BE 与部分 BHY）：
+      之前只在 `_run()` 里给**子进程**加了 `ctrlc_shield`（PYTHONPATH 注入），
+      主进程自己裸奔。外部 console CTRL_C 打到主线程 `t.join()` ⇒ 整个编排直接
+      KeyboardInterrupt 退出：还没轮到的 BEL/BANGL/BSGL/BD/KinglamanSport 一行日志都没有，
+      已跑一半的 BHY 也丢了收尾。历史上 12-01/03/04/05/06/08 都是同一处 `t.join()`。
+      ⇒ 主进程启动即 SIG_IGN；卡死仍有界——`_run()` 的 subprocess timeout 会用
+        TerminateProcess 收掉（信号处理器吞不掉它）。
+    """
+    for name in ("SIGINT", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, signal.SIG_IGN)
+        except (OSError, RuntimeError, ValueError):
+            pass
 
 PROJ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 POWER = os.path.join(PROJ, "scripts", "power")
@@ -454,6 +476,8 @@ def verdict_code(results: list) -> int:
 
 
 def main() -> int:
+    # ★ 2026-12-21：主进程也要屏蔽控制台中断（与子进程的 ctrlc_shield 对称）。
+    _shield_console_signals()
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     except Exception:  # noqa: BLE001

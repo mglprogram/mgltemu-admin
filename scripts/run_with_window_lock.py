@@ -26,8 +26,29 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import subprocess
 import sys
+
+
+def _shield_console_signals() -> None:
+    """忽略控制台 Ctrl+C / Ctrl+Break —— 无人值守任务不允许被 console 中断打死。
+
+    ★★ 2026-12-21 根因修复（真机：04:00 那班 04:16 主进程在 `t.join()` 收到 KeyboardInterrupt，
+      7 店只跑完 BE 与部分 BHY，其余 5 家一行日志都没有）。
+      之前 `ctrlc_shield` 只通过 PYTHONPATH 护住了**子进程**；本文件是 .cmd 起的
+      第一个 Python 进程，它自己没屏蔽 ⇒ 一记 CTRL_C 就能把整条链打断。
+      这里与 `power/lib/ctrlc_shield/sitecustomize.py` 对称，主进程也 SIG_IGN；
+      卡死仍有界：subprocess timeout 用 TerminateProcess 收，信号处理器吞不掉。
+    """
+    for name in ("SIGINT", "SIGBREAK"):
+        sig = getattr(signal, name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, signal.SIG_IGN)
+        except (OSError, RuntimeError, ValueError):
+            pass
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
@@ -138,6 +159,7 @@ def _ensure_pages(window_key: str) -> None:
 
 
 def main() -> int:
+    _shield_console_signals()
     ap = argparse.ArgumentParser(description="在紫鸟窗口锁内跑一条命令")
     ap.add_argument("--window", required=True,
                     help='紫鸟窗口键，如 "BHY+BEL" / "BEL"；空串 "" = 不锁（显式声明不用窗口）')
