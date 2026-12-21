@@ -618,6 +618,17 @@ def main() -> int:
     def _n(v):
         return int(v) if isinstance(v, int) else len(v or [])
     bad = _n(res.get("fail")) + _n(res.get("missing"))
+    # ★★ 2026-12-21 根因修复（真机：12-20/21 六店领星连续两天一单没下，上游却收到 rc=0）：
+    #   主循环把每个步骤的异常吞掉（gw_verify attach OMS 失败 → steps.fail），
+    #   但 `res` 从来没被设置（只有 step_summary / step_gw_verify 成功才写），
+    #   于是 bad=0 → **返回 rc=0**。上游 step_hx_ship 看到 rc=0 但没产出 json，
+    #   报「没产出结果 json」——真正的原因（OMS attach 失败）被 rc=0 掩盖了。
+    #   ⇒ 只要任一选中步骤 fail/skip 且没有成功的结果汇总，就返回非零，让错误暴露。
+    _failed_steps = [s for s in runs if s.get("status") in ("fail", "skip")]
+    if _failed_steps and not res:
+        log("[结果] %d 个步骤失败且没有汇总结果 → 返回 42（不再假报 0）"
+            % len(_failed_steps))
+        return 42
     return 0 if bad == 0 else 42
 
 

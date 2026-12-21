@@ -273,6 +273,56 @@ function autoOpenOms() {
  *
  * 返回 true = 新页已开（调用方仍需再 attach 一次，因为页面要加载才拿得到 oms-token）。
  */
+/**
+ * 用整链钉住的 TEMU_CDP_PORT 直连 OMS 页（findCdpPorts 扫不到时的兜底）。
+ *
+ * ★★ 2026-12-21 根因修复（真机：12-20/21 六店领星连续两天一单没下）：
+ *   整链开头已把 OMS 窗口端口钉进 `TEMU_CDP_PORT`（日志 `[端口] BAN 钉住 CDP 端口 49558`），
+ *   但 `L.attach()` 与 `openOmsTabInLiveWindow()` / `reviveOmsWindow()` 全都只调
+ *   `L.U.findCdpPorts()` 现场扫描。窗口冷启/重启瞬间扫不到 ⇒ 返回空 ⇒
+ *   日志“没有任何 CDP 端口” ⇒ FATAL，钉住的端口**完全没用上**。
+ *   ⇒ 这里直接用钉住端口连，扫不到也有救；只认 oms.xlwms.com + 有 oms-token 的活页。
+ */
+async function attachPinned() {
+  const pin = Number(process.env.TEMU_CDP_PORT || 0);
+  if (!pin) return null;
+  const http = require('http');
+  const httpReq = (path) => new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port: pin, path, timeout: 8000 }, (res) => {
+      let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => resolve(b));
+    });
+    req.on('error', () => resolve(null));
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.end();
+  });
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const raw = await httpReq('/json/list');
+    if (raw) {
+      let list = [];
+      try { list = JSON.parse(raw); } catch (e) { list = []; }
+      for (const t of list) {
+        if (t.type !== 'page' || (t.url || '').indexOf('oms.xlwms.com') < 0) continue;
+        let ws = null;
+        try {
+          ws = await L.U.connect(t.webSocketDebuggerUrl);
+          const title = await Promise.race([
+            L.U.evaluate(ws, 'document.title'),
+            new Promise((_, rj) => setTimeout(() => rj(new Error('probe timeout')), 6000)),
+          ]);
+          const tok = title ? await L.U.evaluate(ws, `!!localStorage.getItem('oms-token')`) : false;
+          if (title && tok) {
+            log('[attach] 用钉住端口 %s 连上 OMS（%s）', pin, title);
+            return { ws, port: pin, title, url: t.url };
+          }
+        } catch (e) { }
+        if (ws) { try { ws.close(); } catch (e) { } }
+      }
+    }
+    await L.sleep(3000);   // 窗口冷启时端口/page 还没就绪，等一会儿再试
+  }
+  return null;
+}
+
 async function openOmsTabInLiveWindow() {
   const http = require('http');
   const httpReq = (port, p, method) => new Promise((resolve) => {
@@ -868,6 +918,8 @@ async function main() {
   let ws = null;
   if (needsBrowser) {
     let att = await L.attach();
+    // ★★ 2026-12-21：扫描失败时先试整链钉住的 TEMU_CDP_PORT（详见 attachPinned 注释）。
+    if (!att) att = await attachPinned();
     if (!att) {
       // ★ 2026-11-24 自愈：定时任务无人值守时 OMS 窗口常常是关的（昨晚关窗后，今早
       //   三店全部 `FATAL 连不上 OMS 页面`）。这里自己把 OMS 店铺窗口打开再重试，
