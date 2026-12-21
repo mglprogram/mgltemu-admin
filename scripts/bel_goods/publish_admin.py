@@ -982,6 +982,19 @@ def _main_body(a) -> int:
         build_cost_data()
         if a.data_only:
             step("--data-only：不跑爬取、不重构建前端，只换数据")
+            # ★ 2026-12-21 治本（AutomationPanel-Refresh rc=2 死循环）：
+            #   panel_refresh._data_is_fresh() 把 automation.json 当新鲜度判据，
+            #   但旧代码只有 --build 才刷新它 → data-only 永远不刷新 → 它永远 >60min
+            #   → 每次都强制 --build → build_presale_data.py 抢紫鸟 900s 超时 → rc=2。
+            #   这里每次 data-only 都刷新 automation.json（只是读计划任务状态，几秒），
+            #   判据自然成立，不再无谓触发全量构建。
+            try:
+                q = run([sys.executable, str(AUTO_SCRIPT)], timeout=180)
+                if q.returncode != 0:
+                    print("   [warn] data-only 刷新 automation.json 失败（不阻断）：%s"
+                          % ((q.stderr or "")[-200:]))
+            except Exception as _e:  # noqa: BLE001
+                print("   [warn] data-only 刷新 automation.json 异常（不阻断）：%s" % str(_e)[:120])
             sync_data_to_dist()
         elif a.skip_data:
             step("--skip-data：跳过静态数据层刷新（沿用 public/data 现有 JSON）")
