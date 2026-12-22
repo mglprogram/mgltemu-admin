@@ -1043,7 +1043,10 @@ def pw_rows(lead: dict, log=print) -> tuple[list[dict], dict]:
         from pw_inbound_track import fetch as pw_fetch  # noqa: E402
     except Exception as e:  # noqa: BLE001
         log(f"    ! 帕沃尔模块加载失败：{str(e)[:90]}")
-        return [], {}
+        # ★ 2026-12-22：绝不能 return [],{} —— 上层会当成"抓到了 0 票"照常写盘，
+        #   把帕沃尔整批从快照抹掉（11-20 与 12-21 两次事故都是这么来的）。
+        #   必须抛出去，让 main() 的 try/except 拦截并 return 5 不写盘。
+        raise RuntimeError(f"帕沃尔模块加载失败：{e}") from e
 
     try:
         # 180 天窗口：用户 2026-11-09 搜 144503040（10-07 下单）搜不到，
@@ -1051,7 +1054,7 @@ def pw_rows(lead: dict, log=print) -> tuple[list[dict], dict]:
         raw = pw_fetch(180, log=log)
     except Exception as e:  # noqa: BLE001
         log(f"    ! 帕沃尔抓取失败：{str(e)[:110]}")
-        return [], {}
+        raise RuntimeError(f"帕沃尔抓取失败：{e}") from e
 
     from pw_inbound_track import PW_STATUS  # noqa: E402
 
