@@ -1473,6 +1473,21 @@ def main() -> int:
     if pw_lead:
         payload["pwLead"] = pw_lead
 
+    # ★ 2026-12-22：写盘前先做完整性检查（旧快照 vs 新快照）。
+    #   行数骤降 / 某账号整批消失 ⇒ 推飞书群 + 手机，防止再出现
+    #   「rc=0 但帕沃尔整批没了、没人知道」的事故。守卫永不抛异常、不阻断写盘。
+    try:
+        from snapshot_guard import check_and_alert
+        _old_doc = None
+        if PUBLIC_JSON.exists():
+            try:
+                _old_doc = json.loads(PUBLIC_JSON.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                pass
+        check_and_alert(_old_doc, payload, payload["generatedAt"], log=log)
+    except Exception as e:  # noqa: BLE001
+        log(f"  ! 快照守卫不可用（忽略）：{type(e).__name__}: {str(e)[:80]}")
+
     try:
         PUBLIC_JSON.parent.mkdir(parents=True, exist_ok=True)
         PUBLIC_JSON.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
