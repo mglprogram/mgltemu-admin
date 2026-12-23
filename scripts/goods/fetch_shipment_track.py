@@ -55,12 +55,13 @@
 
 退出码
 ------
-    0 成功；2 两个账号都拉不到；3 解析到 0 张入库单；4 落盘失败
+    0 成功；2 OMS 不完整；3 恒信请求全部失败；4 落盘失败；7 帕沃尔失败
 """
 from __future__ import annotations
 
 import argparse
 import glob
+import tempfile
 import json
 import os
 import re
@@ -422,6 +423,42 @@ def oms_accounts() -> list[tuple[str, str, str]]:
             if a.get("appKey") and a.get("appSecret")]
 
 
+def _read_account(client, tag: str) -> list[dict]:
+    ids = {}
+    page = 1
+    while True:
+        resp = client.post("/openapi/v1/inboundOrder/pageList",
+                           {"page": page, "pageSize": 50})
+        data = resp["data"]
+        total = int(data["total"])
+        records = data["records"]
+        if not isinstance(records, list) or total < 0:
+            raise ValueError(f"{tag} 第 {page} 页格式异常")
+        before = len(ids)
+        for row in records:
+            no = row.get("inboundOrderNo")
+            if not no:
+                raise ValueError(f"{tag} 第 {page} 页缺单号")
+            ids[no] = None
+        if len(ids) == total:
+            break
+        if len(ids) > total or len(ids) == before:
+            raise ValueError(f"{tag} 第 {page} 页数量异常 {len(ids)}/{total}")
+        page += 1
+
+    rows = []
+    numbers = list(ids)
+    for start in range(0, len(numbers), 50):
+        batch = numbers[start:start + 50]
+        details = client.post("/openapi/v1/inboundOrder/detail",
+                              {"inboundOrderNoList": batch})["data"]
+        if (not isinstance(details, list) or len(details) != len(batch)
+                or {d.get("inboundOrderNo") for d in details} != set(batch)):
+            raise ValueError(f"{tag} 详情第 {start // 50 + 1} 批单号不匹配")
+        rows.extend(dict(d, _account=tag) for d in details)
+    return rows
+
+
 def fetch_inbound(only: str = "") -> list[dict]:
     """把两个账号的入库单全量拉下来（含 SKU 明细）。"""
     sys.path.insert(0, str(OMS_LIB))
@@ -432,43 +469,22 @@ def fetch_inbound(only: str = "") -> list[dict]:
         if only and tag != only:
             continue
         client = OmsClient(key, secret)
-        nos: list[str] = []
-        page = 1
-        while True:
-            try:
-                d = client.post("/openapi/v1/inboundOrder/pageList",
-                                {"page": page, "pageSize": 50})
-            except Exception as e:  # noqa: BLE001
-                log(f"    ! OMS[{tag}] 列表第 {page} 页失败：{str(e)[:110]}")
-                break
-            data = d.get("data") or {}
-            recs = data.get("records") or []
-            nos += [r["inboundOrderNo"] for r in recs if r.get("inboundOrderNo")]
-            total = data.get("total") or 0
-            if not recs or len(nos) >= total:
-                break
-            page += 1
-        log(f"    OMS[{tag}] 入库单 {len(nos)} 张")
+        # 14450 的 OMS 仅用于历史标定，失败时丢弃整个账号的样本。
+        try:
+            batch_rows = _read_account(client, tag)
+        except Exception as exc:
+            if tag != PW_DISABLED_ACCOUNT or only:
+                raise
+            log(f"  ! OMS[{tag}] 标定不可用，跳过：{type(exc).__name__}")
+            continue
+        log(f"    OMS[{tag}] 入库单 {len(batch_rows)} 张")
+        out.extend(batch_rows)
 
-        # 详情批量（≤50 一批）
-        for i in range(0, len(nos), 50):
-            batch = nos[i:i + 50]
-            try:
-                r = client.post("/openapi/v1/inboundOrder/detail",
-                                {"inboundOrderNoList": batch})
-            except Exception as e:  # noqa: BLE001
-                log(f"    ! OMS[{tag}] 详情第 {i // 50 + 1} 批失败：{str(e)[:110]}")
-                continue
-            for d in (r.get("data") or []):
-                d["_account"] = tag
-                out.append(d)
-
-    # ⚠ 去重：pageList 翻页时若有新单插进来，同一张单会被翻到两次（实测 393 → 392）。
-    #   按入库单号去重，后到的覆盖先到的（同样的单，内容一致）。
-    seen: dict[str, dict] = {}
+    # 跨账号同号时优先保留主表，避免标定样本覆盖在途单。
+    seen = {}
     for d in out:
-        no = str(d.get("inboundOrderNo") or "")
-        if no:
+        no = str(d["inboundOrderNo"])
+        if no not in seen or d["_account"] == TRACK_ACCOUNT:
             seen[no] = d
     return list(seen.values())
 
@@ -582,6 +598,9 @@ def fetch_track(no: str, api: str = TRACK_API) -> dict:
         return {"ok": False, "status": "", "statusText": "", "traces": []}
     url = f"{api}?inajax=1&tracking_number={urllib.parse.quote(no)}"
     j = http_json(url)
+    if not isinstance(j, dict):
+        return {"ok": False, "_request_failed": True, "traces": [],
+                "status": "", "statusText": ""}
     sh = ((j or {}).get("data") or {}).get("shipment") or {}
     traces = [{"time": str(t.get("time") or ""), "info": str(t.get("info") or "").strip()}
               for t in (sh.get("traces") or [])]
@@ -1371,6 +1390,17 @@ def prune_rows(rows: list[dict], keep_days: int = 3, log=print) -> list[dict]:
     return kept
 
 
+def _atomic_write(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        staging = Path(tmp.name)
+    try:
+        staging.write_bytes(content)
+        staging.replace(path)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="货件跟踪：领星入库单 × 恒信轨迹 × 到港→上架预测")
     ap.add_argument("--account", default="", help="只跑某个 OMS 账号（LM739 / 14450）")
@@ -1382,7 +1412,15 @@ def main() -> int:
     a = ap.parse_args()
 
     log("① 拉领星 OMS 入库单（主表）…")
-    raw = fetch_inbound(a.account)
+    preview = bool(a.account or a.limit or a.no_track)
+    try:
+        raw = fetch_inbound(a.account)
+    except Exception as exc:
+        log(f"[FAIL] OMS 拉取不完整 {type(exc).__name__}：{str(exc)[:120]}")
+        return 2
+    if not a.account and not any(d.get("_account") == TRACK_ACCOUNT for d in raw):
+        log(f"[FAIL] OMS 缺少 {TRACK_ACCOUNT}，保留原快照")
+        return 2
     log(f"  共 {len(raw)} 张入库单")
     if not raw:
         log("两个账号都拉不到入库单")
@@ -1407,13 +1445,13 @@ def main() -> int:
             log(f"  箱唛别名 {len(aliases)} 票：" + " ".join(f"{k}→{v}" for k, v in aliases.items()))
         to_query = [alias_of[no] for no in nos]
         skipped = len(raw) - len(nos)
-        done = 0
+        unique = list(dict.fromkeys(to_query))
         with ThreadPoolExecutor(max_workers=6) as pool:
-            for no, tr in zip(nos, pool.map(fetch_track, to_query)):
-                tracks[no] = tr
-                done += 1
-                if done % 50 == 0:
-                    log(f"    {done}/{len(nos)}")
+            results = dict(zip(unique, pool.map(fetch_track, unique)))
+        if results and all(t.get("_request_failed") for t in results.values()):
+            log("[FAIL] 恒信请求全部失败，保留原快照")
+            return 3
+        tracks = {no: results[alias_of[no]] for no in nos}
         ok = sum(1 for t in tracks.values() if t.get("ok"))
         log(f"  轨迹查到 {ok}/{len(set(nos))}"
             + (f"（另有 {skipped} 张属于帕沃尔，恒信不覆盖，按设计跳过）" if skipped else ""))
@@ -1456,6 +1494,8 @@ def main() -> int:
     #   用户第二天才发现。宁可这一轮 rc≠0、保留昨天的 JSON，也不要给一份"少一半"的表。
     try:
         pw, pw_lead = pw_rows(lead, log=log)
+        if not pw:
+            raise RuntimeError("帕沃尔清理前无有效货件")
     except Exception as e:  # noqa: BLE001
         # 带 [FAIL] 前缀：log_cause._STRONG 优先抓它，避免告警把原因说成
         # 上一轮残留的 `urllib.error.URLError` 或误报成「锁被占」
@@ -1482,33 +1522,34 @@ def main() -> int:
     if pw_lead:
         payload["pwLead"] = pw_lead
 
-    # ★ 2026-12-22：写盘前先做完整性检查（旧快照 vs 新快照）。
-    #   行数骤降 / 某账号整批消失 ⇒ 推飞书群 + 手机，防止再出现
-    #   「rc=0 但帕沃尔整批没了、没人知道」的事故。守卫永不抛异常、不阻断写盘。
-    try:
-        from snapshot_guard import check_and_alert
-        _old_doc = None
-        if PUBLIC_JSON.exists():
-            try:
-                _old_doc = json.loads(PUBLIC_JSON.read_text(encoding="utf-8"))
-            except Exception:  # noqa: BLE001
-                pass
-        check_and_alert(_old_doc, payload, payload["generatedAt"], log=log)
-    except Exception as e:  # noqa: BLE001
-        log(f"  ! 快照守卫不可用（忽略）：{type(e).__name__}: {str(e)[:80]}")
+    target = OUT_DIR / "preview.json" if preview else PUBLIC_JSON
+    if not preview:
+        # ★ 2026-12-22：写盘前先做完整性检查（旧快照 vs 新快照）。
+        #   行数骤降 / 某账号整批消失 ⇒ 推飞书群 + 手机，防止再出现
+        #   「rc=0 但帕沃尔整批没了、没人知道」的事故。守卫永不抛异常、不阻断写盘。
+        try:
+            from snapshot_guard import check_and_alert
+            _old_doc = None
+            if PUBLIC_JSON.exists():
+                try:
+                    _old_doc = json.loads(PUBLIC_JSON.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001
+                    pass
+            check_and_alert(_old_doc, payload, payload["generatedAt"], log=log)
+        except Exception as e:  # noqa: BLE001
+            log(f"  ! 快照守卫不可用（忽略）：{type(e).__name__}: {str(e)[:80]}")
 
     try:
-        PUBLIC_JSON.parent.mkdir(parents=True, exist_ok=True)
-        PUBLIC_JSON.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-        OUT_DIR.mkdir(parents=True, exist_ok=True)
-        (OUT_DIR / "last.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1),
-                                           encoding="utf-8")
+        content = json.dumps(payload, ensure_ascii=False, indent=1).encode("utf-8")
+        if not preview:
+            _atomic_write(OUT_DIR / "last.json", content)
+        _atomic_write(target, content)
     except OSError as e:
         log(f"落盘失败：{e}")
         return 4
 
     s = payload["summary"]
-    log(f"  → {PUBLIC_JSON.relative_to(ROOT)}  {PUBLIC_JSON.stat().st_size / 1024:.1f} KB")
+    log(f"  → {target.relative_to(ROOT)}  {len(content) / 1024:.1f} KB")
     log(f"  合计 {s['total']} 张｜待入库 {s['waiting']}｜已上架 {s['onShelf']}｜已取消 {s['canceled']}｜"
         f"已到港未上架 {s['arrivedWaiting']}｜超期 {s['overdue']}｜物流异常 {s['abnormal']}")
 
