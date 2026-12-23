@@ -38,12 +38,12 @@ def test_zero_parsed_raises():
 
 
 def test_upper_layer_aborts_without_write():
-    """上层捕获异常后 return 5，且**在写文件之前**返回。"""
+    """上层捕获异常后 return 7（不是全局跳过码 5），且**在写文件之前**返回。"""
     src = SHIP.read_text(encoding="utf-8")
-    i_catch = src.index("✗ 帕沃尔头程抓取失败")
-    i_write = src.index("payload[\"summary\"]")
+    i_catch = src.index("[FAIL] 帕沃尔头程抓取失败")
+    i_write = src.index('payload["summary"]')
     assert i_catch < i_write, "抓取失败的早退必须在落盘之前"
-    assert "return 5" in src[i_catch - 200:i_catch + 600]
+    assert "return 7" in src[i_catch - 200:i_catch + 900]
 
 
 def test_both_files_parse():

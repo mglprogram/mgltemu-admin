@@ -23,11 +23,11 @@ def test_pw_rows_does_not_swallow_fetch_error():
 
 
 def test_main_aborts_before_write():
-    """main() 里 pw_rows 外包 try/except，异常时 return 5 且不写 JSON。"""
-    i_catch = src.index("帕沃尔头程抓取失败")
-    i_write = src.index("payload[\"summary\"]")
+    """main() 里 pw_rows 外包 try/except，异常时 return 7（非跳过码 5）且不写 JSON。"""
+    i_catch = src.index("[FAIL] 帕沃尔头程抓取失败")
+    i_write = src.index('payload["summary"]')
     assert i_catch < i_write
-    assert "return 5" in src[i_catch - 300:i_catch + 800]
+    assert "return 7" in src[i_catch - 300:i_catch + 900]
 
 
 def test_syntax():

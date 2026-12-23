@@ -1457,9 +1457,18 @@ def main() -> int:
     try:
         pw, pw_lead = pw_rows(lead, log=log)
     except Exception as e:  # noqa: BLE001
-        log(f"  ✗ 帕沃尔头程抓取失败：{str(e)[:200]}")
+        # 带 [FAIL] 前缀：log_cause._STRONG 优先抓它，避免告警把原因说成
+        # 上一轮残留的 `urllib.error.URLError` 或误报成「锁被占」
+        log(f"  [FAIL] 帕沃尔头程抓取失败：{str(e)[:200]}")
         log("  → 本次不写 shipment-track.json，避免把帕沃尔那批整批抹掉（保留上一次的快照）")
-        return 5
+        # ★ 2026-12-23：必须用 **7**，不能用 5！
+        #   全局 5/6 是保留的「紫鸟窗口锁/发布锁被占、按设计跳过」码
+        #   （auto_repair.SKIP_CODES / 面板 RC_MAP / 注册表 ok_results 三方一致）。
+        #   11-20 加防呆时随手用了 5，于是真失败被巡检当成「锁被占跳过」、
+        #   还按跳过码延迟 15 分钟补跑，面板也显示 waiting，告警文案还写着
+        #   「urllib.error.URLError 10061」+「锁被占」自相矛盾。
+        #   7 不在任何跳过/白名单里 ⇒ 走标准失败语义，能正常告警并自动重试。
+        return 7
     if pw:
         log(f"  帕沃尔头程 {len(pw)} 单（参考单号 14450 开头，近 180 天）")
         rows = rows + pw
