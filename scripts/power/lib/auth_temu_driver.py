@@ -1532,6 +1532,24 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
                                 _say("[%s] 去订单页后已进入商家中心页，无需授权: %s" % (shop, pp.url[:80]))
                                 log_record(shop, "auth_skip", "去订单页后已登录")
                                 return "OK: 已登录，无需授权"
+                    # ★ 2026-12-23 修（KLS 03:30 Auth-Keepalive 误报 rc=42）：
+                    #   内存紧张（可用 <800MB）时 CDP 视图可能读不到店铺页，
+                    #   `find_auth_page` 和 `_page_is_seller` 都落空，但探针
+                    #   `probe_login_state` 明确返回 LOGIN_OK（落在 orders.html）。
+                    #   旧代码直接判 FAIL → 已登录的店被误判授权失败，定时任务
+                    #   全链告警。判 FAIL 前先用探针复核：OK 就当已登录。
+                    try:
+                        _st_probe, _u_probe = probe_login_state(port, domain=domain,
+                                                                log=None, shop=shop)
+                        if _st_probe == LOGIN_OK:
+                            _say("[%s] 去订单页后无认证页，但探针确认已登录 → 无需授权: %s"
+                                 % (shop, (_u_probe or "")[:80]))
+                            log_record(shop, "auth_skip", "探针确认已登录（CDP 视图不可读）")
+                            return "OK: 已登录，无需授权"
+                        _say("[%s] 探针复核：state=%s url=%s"
+                             % (shop, _st_probe, (_u_probe or "")[:80]))
+                    except Exception as _pe:  # noqa: BLE001
+                        _say("[%s] 探针复核异常（不阻断）：%s" % (shop, str(_pe)[:80]))
                     _say("[%s] 去订单页后仍无认证/授权页" % shop)
                     log_record(shop, "find_auth", "去订单页后仍无认证页", "fail")
                     return "FAIL: 去订单页后仍无认证页"
