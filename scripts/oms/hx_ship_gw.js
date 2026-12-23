@@ -274,21 +274,34 @@ function autoOpenOms() {
  * 返回 true = 新页已开（调用方仍需再 attach 一次，因为页面要加载才拿得到 oms-token）。
  */
 /**
- * 用整链钉住的 TEMU_CDP_PORT 直连 OMS 页（findCdpPorts 扫不到时的兜底）。
+ * 直连 OMS 窗口端口（findCdpPorts 扫不到时的兜底）。
  *
- * ★★ 2026-12-21 根因修复（真机：12-20/21 六店领星连续两天一单没下）：
- *   整链开头已把 OMS 窗口端口钉进 `TEMU_CDP_PORT`（日志 `[端口] BAN 钉住 CDP 端口 49558`），
- *   但 `L.attach()` 与 `openOmsTabInLiveWindow()` / `reviveOmsWindow()` 全都只调
- *   `L.U.findCdpPorts()` 现场扫描。窗口冷启/重启瞬间扫不到 ⇒ 返回空 ⇒
- *   日志“没有任何 CDP 端口” ⇒ FATAL，钉住的端口**完全没用上**。
- *   ⇒ 这里直接用钉住端口连，扫不到也有救；只认 oms.xlwms.com + 有 oms-token 的活页。
+ * ★★ 2026-12-21 根因修复 / 2026-12-23 修正（真机：12-20/21/23 多店领星没下单）：
+ *   `L.attach()` 与三级自愈全都只调 `L.U.findCdpPorts()` 现场扫描；窗口冷启/重启瞬间
+ *   扫不到 ⇒ 日志“没有任何 CDP 端口” ⇒ FATAL。
+ *   12-21 第一版误用了 `TEMU_CDP_PORT`，但那个环境变量钉的是**当前 TEMU/SHEIN 店铺窗口**
+ *   的端口，OMS 在另一扇窗口 `TK-Savonire-YJF`（端口随机，如 49558 / 50283）⇒ 用错端口。
+ *   ⇒ 这里按窗口名 `TK-Savonire-YJF` 现场探测真实 OMS 端口（ziniao_store.probe_port_by_window），
+ *     并把 `TEMU_CDP_PORT` 作为附加候选；只认 oms.xlwms.com + 有 oms-token 的活页。
  */
 async function attachPinned() {
-  const pin = Number(process.env.TEMU_CDP_PORT || 0);
-  if (!pin) return null;
   const http = require('http');
-  const httpReq = (path) => new Promise((resolve) => {
-    const req = http.request({ host: '127.0.0.1', port: pin, path, timeout: 8000 }, (res) => {
+  const cp = require('child_process');
+  let omsPort = 0;
+  try {
+    const py = process.env.PYTHON || 'python';
+    const out = cp.execFileSync(py, ['-c',
+      "import sys;sys.path.insert(0,r'D:/AI-workplace/TEMU/scripts/power/lib');"
+      + "import ziniao_store as z;print(z.probe_port_by_window('TK-Savonire-YJF'))"],
+      { encoding: 'utf8', timeout: 30000 });
+    const n = Number(String(out || '').trim().split(/\r?\n/).pop());
+    if (n > 0) omsPort = n;
+  } catch (e) { /* 探测失败就退回候选端口 */ }
+  const pin = Number(process.env.TEMU_CDP_PORT || 0);
+  const candidates = [...new Set([omsPort, pin].filter((n) => n > 0))];
+  if (!candidates.length) return null;
+  const httpReq = (port, path) => new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port, path, timeout: 8000 }, (res) => {
       let b = ''; res.on('data', (d) => { b += d; }); res.on('end', () => resolve(b));
     });
     req.on('error', () => resolve(null));
@@ -296,8 +309,9 @@ async function attachPinned() {
     req.end();
   });
   for (let attempt = 0; attempt < 4; attempt++) {
-    const raw = await httpReq('/json/list');
-    if (raw) {
+    for (const port of candidates) {
+      const raw = await httpReq(port, '/json/list');
+      if (!raw) continue;
       let list = [];
       try { list = JSON.parse(raw); } catch (e) { list = []; }
       for (const t of list) {
@@ -311,8 +325,8 @@ async function attachPinned() {
           ]);
           const tok = title ? await L.U.evaluate(ws, `!!localStorage.getItem('oms-token')`) : false;
           if (title && tok) {
-            log('[attach] 用钉住端口 %s 连上 OMS（%s）', pin, title);
-            return { ws, port: pin, title, url: t.url };
+            log('[attach] 直连 OMS 窗口端口 %s 成功（%s）', port, title);
+            return { ws, port, title, url: t.url };
           }
         } catch (e) { }
         if (ws) { try { ws.close(); } catch (e) { } }

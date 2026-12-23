@@ -2,10 +2,10 @@
 """test_hx_oms_attach_and_rc.py — 钉住领星 OMS 两天没下单的两个根因（2026-12-21）。
 
 真机：12-20 / 12-21 六店领星连续两天一单没下，根因两处：
-  ① 整链已把 OMS 窗口端口钉进 `TEMU_CDP_PORT`（日志 `[端口] BAN 钉住 CDP 端口 49558`），
-     但 `hx_ship_gw.js` 的 attach / openOmsTabInLiveWindow / reviveOmsWindow 全都只调
-     `L.U.findCdpPorts()` 现场扫描；窗口冷启/重启瞬间扫不到 ⇒ “没有任何 CDP 端口” FATAL，
-     钉住的端口完全没用上。
+  ① `hx_ship_gw.js` 的 attach / openOmsTabInLiveWindow / reviveOmsWindow 全都只调
+     `L.U.findCdpPorts()` 现场扫描；窗口冷启/重启瞬间扫不到 ⇒ “没有任何 CDP 端口” FATAL。
+     12-21 第一版误用 `TEMU_CDP_PORT`（那是当前店铺窗口端口，不是 OMS 窗口）；
+     12-23 修正为按窗口名 `TK-Savonire-YJF` 现场探测 OMS 真实端口。
   ② `run_hx_fulfill.py` 主循环吞掉步骤异常（gw_verify attach 失败 → steps.fail），
      但 `res` 为空时 `bad=0` ⇒ 返回 rc=0；上游看到 rc=0 却没产出 json，
      报「没产出结果 json」——真正原因（attach 失败）被 rc=0 掩盖。
@@ -23,12 +23,13 @@ for p in (_POWER, os.path.join(_POWER, "lib"), _SCRIPTS):
         sys.path.insert(0, p)
 
 
-def test_gateway_uses_pinned_cdp_port():
-    """hx_ship_gw.js 必须在 attach 失败时优先用钉住的 TEMU_CDP_PORT。"""
+def test_gateway_probes_oms_window_port():
+    """hx_ship_gw.js 必须在 attach 失败时按窗口名探测 OMS 真实端口（不是 TEMU_CDP_PORT）。"""
     p = os.path.join(_SCRIPTS, "oms", "hx_ship_gw.js")
     src = open(p, encoding="utf-8").read()
-    assert "attachPinned" in src, "缺钉住端口直连兜底"
-    assert "TEMU_CDP_PORT" in src
+    assert "attachPinned" in src, "缺 OMS 端口直连兜底"
+    assert "TK-Savonire-YJF" in src, "缺按窗口名探测 OMS 端口"
+    assert "ziniao_store" in src
     assert "let att = await L.attach();" in src
     # 必须在 L.attach 之后、三级自愈之前调用
     i_scan = src.find("let att = await L.attach();")
