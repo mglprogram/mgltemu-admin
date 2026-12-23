@@ -406,17 +406,7 @@ def _set_wh_via_api(ctx: dict, log=print) -> dict:
 
 
 def step_fail_scan(ctx: dict, log=print) -> dict:
-    """扫「下单失败」单并按库存页定方案（只读）。一单多产品 → MANUAL。
-
-    ★ 2026-11-26：**接口版优先**——复用 `_query_via_api` 拿 `ctx["now"]`，
-      再用 `PWApi.stock()` 只读查库存定方案；产物 `pw_fail_round<N>.json` 结构不变。
-    """
-    import os as _os  # noqa: PLC0415
-    if _via_api("TEMU_PW_ALL_VIA_API"):
-        try:
-            return _fail_scan_via_api(ctx, log=log)
-        except Exception as ex:  # noqa: BLE001
-            log("   ⚠ 接口版失败单扫描异常（%s）→ 回落页面版" % str(ex)[:100])
+    """step_query 负责接口/页面查单，库存和余量统一按整批计算。"""
 
     import pw_fail_fix as FF  # noqa: PLC0415
     import pw_hwc_stock as ST  # noqa: PLC0415
@@ -425,50 +415,50 @@ def step_fail_scan(ctx: dict, log=print) -> dict:
     #   扫出来 0 单、fail_fix 也跟着 0，3 张「库存不足发货」被静默放过。
     #   这里**先按本批做一次实时查询**（不复用磁盘上的 pw_now.json —— 那份可能是
     #   上一轮下单前的快照，状态还全是「未下单」，照它扫必然 0 单）。
-    if not ctx.get("now"):
-        log("   状态为空 → 先实时查一次本批状态（不用旧快照）")
+    ctx["fail_plan"] = []
+    if not ctx.get("now") or ctx.get("place") is not None:
+        log("   扫描失败单前实时查本批状态（不用下单前快照）")
         step_query(ctx, log=log)
-    rnd = int(ctx["params"].get("round") or 1)
+    params = ctx.get("params") or {}
+    rnd = int(params.get("round") or 1)
     pw = SS.PW()
     pw.login()
     orders, stock_by_sku = [], {}
-    failed_pos = []
+    stock_errors = set()
     for po in ctx["pos"]:
         st = (ctx.get("now") or {}).get(po) or {}
         if str(st.get("status")) != "下单失败":
             continue
-        failed_pos.append(po)
-        # 多产品检查（不处理）
-        try:
-            html = pw.get("/hwc_shop.php?act=edit_order&id=%s" % st.get("id"))
-            import re  # noqa: PLC0415
-            rows = re.findall(r'<tr class="tr_html">(.*?)</tr>', html, re.S)
-            n_lines = len([r for r in rows
-                           if (re.search(r'name="ck_sku\[\][^>]*value="([^"]*)"', r) or [None, ""])[1]])
-        except Exception:  # noqa: BLE001
-            n_lines = 1
-        sku = str(st.get("sku") or "")
-        if n_lines > 1:
-            orders.append({"po": po, "id": st.get("id"), "status": "下单失败",
-                           "sku": sku, "seller_sku": "", "wh": st.get("wh"),
-                           "err": st.get("err"), "_multi": n_lines})
+        sku = str(st.get("sku") or "").strip()
+        order = dict(po=po, id=st.get("id"), status="下单失败", sku=sku,
+                     wh=st.get("wh"), err=st.get("err"))
+        orders.append(order)
+        if st.get("lines", 1) != 1 or not order["id"] or not sku or " / " in sku or "," in sku:
+            order["manual_reason"] = "多产品或缺少商品/订单 ID"
             continue
-        q = ST.relax(sku)
-        orders.append({"po": po, "id": st.get("id"), "status": "下单失败",
-                       "sku": sku, "seller_sku": q, "wh": st.get("wh"), "err": st.get("err")})
-        if q not in stock_by_sku:
+        try:
+            product, _ = FF._product(pw, order["id"])
+        except (Exception, SystemExit):
+            order["manual_reason"] = "无法确认单行单件商品或地址，需人工核对"
+            continue
+        if product[1] != sku:
+            order["manual_reason"] = "订单列表与商品行 SKU 不一致"
+            continue
+        q = order["seller_sku"] = ST.relax(sku)
+        if not q:
+            order["manual_reason"] = "无法识别 Seller SKU"
+        elif q not in stock_by_sku and q not in stock_errors:
             try:
                 stock_by_sku[q] = ST.stock_rows(pw, q)
-            except Exception as ex:  # noqa: BLE001
-                stock_by_sku[q] = []
-                log("   [warn] 查库存失败 %s：%s" % (q, str(ex)[:80]))
-    plan = []
-    for o in orders:
-        if o.get("_multi"):
-            plan.append({"po": o["po"], "plan": "MANUAL", "why":
-                         "一单多产品（%d 行）→ 按用户口径不处理" % o["_multi"]})
-            continue
-        plan.append(FF.plan_row(o, stock_by_sku.get(o["seller_sku"]) or [], {}))
+            except (Exception, SystemExit):
+                stock_errors.add(q)
+                log("   [warn] 库存查询失败 %s" % q)
+    plan = FF.build_plan(orders, stock_by_sku, int(params.get("max_per_sku") or 0), stock_errors)
+    FF.cap_plan(plan, int(params.get("max_fix") or 0))
+    for p, order in zip(plan, orders):
+        p.update(id=order["id"], sku=order["sku"], seller_sku=order.get("seller_sku", ""),
+                 store=ctx.get("store"), status=order["status"], wh=order["wh"], err=order["err"],
+                 target_wh=p["to_wh"], stock=p["avail"])
     path = os.path.join(ctx["out_dir"], "pw_fail_round%d.json" % rnd)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(plan, f, ensure_ascii=False, indent=1)
@@ -478,67 +468,6 @@ def step_fail_scan(ctx: dict, log=print) -> dict:
                                      p.get("fnsku") or "-", (p.get("why") or "")[:80]))
     return {"scan": len(plan), "fixable": len([p for p in plan if p["plan"] in ("SAME_WH", "CROSS_WH", "RETRY")]),
             "manual": len([p for p in plan if p["plan"] == "MANUAL"]), "path": path}
-
-
-def _fail_fix_via_api(ctx: dict, log=print) -> dict:
-    """接口版失败单修复：库存页找有货 Fnsku → 选品器拿三件套 → 换 → 重下。"""
-    import json as _json  # noqa: PLC0415
-
-    import pw_fix_by_fnsku as FX  # noqa: PLC0415
-    import pw_session as SS  # noqa: PLC0415
-
-    plan = ctx.get("fail_plan")
-    if not plan:
-        rnd = int((ctx.get("params") or {}).get("round") or 1)
-        path = os.path.join(ctx["out_dir"], "pw_fail_round%d.json" % rnd)
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as f:
-                plan = _json.load(f)
-            ctx["fail_plan"] = plan
-            log("   方案来自磁盘：%s（%d 条）" % (os.path.basename(path), len(plan or [])))
-
-    # ★ RETRY（当前 Fnsku 有货、不改 SKU 直接下单）不能用 FX.fix_order（那是换 SKU）。
-    #   分离出来交给页面版 place() 直接重下。
-    import pw_fail_fix as _FF  # noqa: PLC0415
-    retry_pos = [str(p.get("po")) for p in (plan or []) if p.get("plan") == "RETRY"]
-    if retry_pos:
-        log("   RETRY %d 单（当前 Fnsku 有货）→ 页面版直接重新下单" % len(retry_pos))
-    fixable = [p for p in (plan or []) if p.get("plan") in ("SAME_WH", "CROSS_WH")]
-    if not fixable and not retry_pos:
-        log("   没有可自动修的失败单")
-        return {"fail_fix": 0, "mode": "api"}
-
-    pw = SS.PW()
-    pw.login()
-    ok, bad = [], []
-    for p in fixable:
-        po = str(p.get("po") or "")
-        fn = str(p.get("fnsku") or "").strip()
-        log("   [接口] %s Fnsku=%s" % (po, fn or "-"))
-        if not fn:
-            bad.append([po, "方案里没有目标 Fnsku"])
-            continue
-        try:
-            r = FX.fix_order(pw, po, fn, apply=True, log=log)
-        except Exception as ex:  # noqa: BLE001
-            bad.append([po, "异常: %s" % str(ex)[:100]])
-            continue
-        if r.get("ok"):
-            ok.append([po, r.get("after")])
-        else:
-            bad.append([po, r.get("why") or r.get("err") or r.get("api") or "失败"])
-    log("   接口版修失败单：ok=%d fail=%d" % (len(ok), len(bad)))
-    # RETRY：不改 SKU，页面版 place() 直接下单代发 + 回读
-    retry_res = {}
-    if retry_pos:
-        try:
-            pg = _FF._open_split(retry_pos, "pwretry", log=log)
-            retry_res = _FF.place(pg, retry_pos, True, log=log)
-        except Exception as ex:  # noqa: BLE001
-            log("   ⚠ RETRY 直接下单异常（%s）" % str(ex)[:100])
-            retry_res = {"place": "error", "why": str(ex)[:100]}
-    return {"fail_fix": len(ok), "ok": ok, "fail": bad,
-            "retry": retry_res, "mode": "api"}
 
 
 def _query_via_api(ctx: dict, log=print) -> dict:
@@ -577,58 +506,6 @@ def _query_via_api(ctx: dict, log=print) -> dict:
     return {"query": len(out), "missing": len(missing), "path": path, "mode": "api"}
 
 
-def _fail_scan_via_api(ctx: dict, log=print) -> dict:
-    """接口版失败单扫描：查本批状态 → 挑「下单失败」→ 查库存定方案（只读）。"""
-    import pw_api as A  # noqa: PLC0415
-
-    if not ctx.get("now"):
-        log("   状态为空 → 先实时查一次本批状态（不用旧快照）")
-        _query_via_api(ctx, log=log)
-
-    rnd = int((ctx.get("params") or {}).get("round") or 1)
-    api = A.PWApi().login()
-    orders, stock_by_sku = [], {}
-    for po in (ctx.get("pos") or []):
-        st = (ctx.get("now") or {}).get(po) or {}
-        if str(st.get("status")) != "下单失败":
-            continue
-        sku = str(st.get("sku") or "")
-        kw = sku.split("-", 1)[-1] if "-" in sku else sku
-        if kw not in stock_by_sku:
-            try:
-                stock_by_sku[kw] = api.stock(kw)
-            except Exception:  # noqa: BLE001
-                stock_by_sku[kw] = []
-        good = [c for c in stock_by_sku[kw] if c["stock_n"] > 0]
-        if good:
-            best = max(good, key=lambda x: (x["stock_n"], x["wh"] == st.get("wh")))
-            plan = "SAME_WH" if best["wh"] == st.get("wh") else "CROSS_WH"
-            orders.append({"po": po, "id": st.get("id"), "status": "下单失败",
-                           "sku": sku, "seller_sku": best["seller"],
-                           "wh": st.get("wh"), "err": st.get("err"),
-                           "plan": plan, "fnsku": best["fnsku"],
-                           "target_wh": best["wh"], "stock": best["stock"]})
-        else:
-            orders.append({"po": po, "id": st.get("id"), "status": "下单失败",
-                           "sku": sku, "seller_sku": "", "wh": st.get("wh"),
-                           "err": st.get("err"), "plan": "MANUAL",
-                           "why": "整款无货（需补货）"})
-
-    path = os.path.join(ctx["out_dir"], "pw_fail_round%d.json" % rnd)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(orders, f, ensure_ascii=False, indent=1)
-    ctx["fail_plan"] = orders
-    fixable = [x for x in orders if x.get("plan") in ("SAME_WH", "CROSS_WH", "RETRY")]
-    log("   接口版失败单扫描：%d 单（可修 %d）→ %s"
-        % (len(orders), len(fixable), path))
-    for x in orders[:8]:
-        log("   %-9s %-26s %-14s %s %s"
-            % (x.get("plan"), x.get("po"), x.get("fnsku") or "-",
-               (x.get("wh") or "?"), (x.get("why") or "")[:40]))
-    return {"scan": len(orders), "fixable": len(fixable),
-            "manual": len(orders) - len(fixable), "path": path, "mode": "api"}
-
-
 def step_fail_fix(ctx: dict, log=print) -> dict:
     """按方案改仓/改 Fnsku 并重新下单（写）。
 
@@ -639,15 +516,9 @@ def step_fail_fix(ctx: dict, log=print) -> dict:
       现在：内存没有就**从磁盘读** `pw_fail_round<N>.json`（fail_scan 亲手写的那个文件），
       N 取 `round` 参数、默认 1（与 fail_scan 的默认一致）。
     """
-    # ★★ 2026-11-25 用户令：失败单「换 Fnsku 重下」走**接口版**
-    #   （库存页找有货 → 选品器拿三件套 → edit_update → xiadan_df）。
-    #   真机验证：PO-211-07055826094713286 下单失败 → 已下单。
-    import os as _os  # noqa: PLC0415
+    # 不允许写入异常后整批回退重放。所有失败单统一使用带仓库和商品回读的执行器。
     if _via_api("TEMU_PW_FIX_VIA_API"):
-        try:
-            return _fail_fix_via_api(ctx, log=log)
-        except Exception as ex:  # noqa: BLE001
-            log("   ⚠ 接口版修失败单异常（%s）→ 回落页面版" % str(ex)[:100])
+        log("   失败单执行统一走页面校验；不再使用旧接口直接换货重下")
 
     import pw_fail_fix as FF  # noqa: PLC0415
     # ★★ 2026-12-10 根因修复（真机 BSGL：整步 fail_fix 恒「查询没刷新出结果」）：
@@ -657,14 +528,17 @@ def step_fail_fix(ctx: dict, log=print) -> dict:
     #   SHEIN 店 / KLS 的单在 BEL 店铺下查永远 0 行，重试多少次都没用。
     #   ⇒ 本函数内一律按当前店重设，且缺映射直接报错（不许静默套 BEL）。
     import pw_hwc_flow as _FL  # noqa: PLC0415
-    _sid = _FL.SHOP_IDS.get(str(ctx.get("store") or "").upper())
+    store = str(ctx.get("store") or "").strip().casefold()
+    if store == "kls":
+        store = "kinglamansport"
+    _sid = next((sid for name, sid in _FL.SHOP_IDS.items() if name.casefold() == store), None)
     if not _sid:
         log("   ⚠ 店铺 %s 没有帕沃尔店铺 ID → 不能修失败单（先补 pw_hwc_flow.SHOP_IDS）"
             % ctx.get("store"))
         return {"fail_fix": 0, "why": "no-shop-id"}
     FF.STORE_SHOP_ID = _sid
     plan = ctx.get("fail_plan")
-    if not plan:
+    if plan is None:
         rnd = int((ctx.get("params") or {}).get("round") or 1)
         path = os.path.join(ctx["out_dir"], "pw_fail_round%d.json" % rnd)
         if os.path.exists(path):
@@ -679,20 +553,43 @@ def step_fail_fix(ctx: dict, log=print) -> dict:
         else:
             log("   没有方案文件 %s —— 先跑 --stage fail_scan" % path)
             plan = []
-    fixable = [p for p in (plan or []) if p.get("plan") in ("SAME_WH", "CROSS_WH", "RETRY")]
+    if ctx.get("confirm") is False or ("confirm" in ctx and not ctx.get("pos")):
+        return {"fail_fix": 0, "why": "缺少写入确认或本批单号"}
+    scope = set(ctx["pos"]) if "pos" in ctx else None
+    counts = Counter(p.get("po") for p in plan or [])
+    fixable = [p for p in (plan or []) if p.get("plan") in ("SAME_WH", "CROSS_WH", "RETRY")
+               and p.get("po") and counts[p["po"]] == 1
+               and (scope is None or p["po"] in scope)
+               and (not p.get("store") or p["store"].casefold() == ctx["store"].casefold())]
     if not fixable:
         log("   没有可自动修的失败单")
         return {"fail_fix": 0}
+    # 独立阶段可能读取旧文件；本批仅执行有完整原单信息并通过实时库存复核的方案。
+    options, guards = {}, {}
+    if scope is not None:
+        import pw_session as SS
+        pw = SS.PW()
+        pw.login()
+        fixable = FF.revalidate_plan(pw, fixable, log=log)
+        if not fixable:
+            return {"fail_fix": 0, "why": "无可验证方案，请重新扫描"}
+        options["pw"] = pw
+        guards["expected"] = {p["po"]: p for p in fixable}
     pg = FF._open_split([p["po"] for p in fixable], "pwpf", log=log)
-    done = []
+    done, items = [], []
     for p in fixable:
-        r = FF.apply_one(pg, p, True, log=log)
+        r = FF.apply_one(pg, p, True, log=log, **options)
+        items.append(r)
         log("   %s %-26s %s" % ("OK  " if r.get("ok") else "FAIL", p["po"], (r.get("why") or "")[:100]))
         if r.get("ok"):
             done.append(p["po"])
-    placed = FF.place(pg, done, True, log=log) if done else {"place": "none"}
-    return {"fail_fix": len(done), "place": placed.get("place"),
-            "ok_po": (placed or {}).get("ok_po") or []}
+    placed = FF.place(pg, done, True, log=log, **guards) if done else {"place": "none"}
+    confirmed = [po for po in done if po in (placed.get("ok_po") or [])]
+    return {"fail_fix": len(confirmed) if scope is not None else len(done),
+            "prepared": len(done), "place": placed.get("place"), "items": items,
+            "fixed_ok": len(confirmed), "ok_po": confirmed,
+            "unconfirmed": [po for po in done if po not in confirmed],
+            "why": placed.get("why", "")}
 
 
 def _shein_store(store: str) -> bool:

@@ -13,11 +13,11 @@
     CROSS_WH 跨仓：原仓没有可用 Fnsku、另一个仓有 → **先改仓（页面下拉提交）再改 Fnsku → 再下单**
     RETRY    当前 Fnsku 就是该仓唯一有货的 → **不改 SKU、直接重新下单**（2026-12-09 用户令）
     MANUAL   都换不了 / 不是「下单失败」→ 交人工，脚本不碰
-    判定唯一依据＝帕沃尔库存页（`pw_hwc_stock.stock_rows`，代发库存 > 0，库龄高者优先）。
+    判定唯一依据＝帕沃尔库存页（逐仓读取含合并单元格的续行，代发库存 > 0，库龄高者优先）。
 
 用法
 ----
-    python scripts/power/pw_fail_fix.py --store BHY --split <split.json> [--commit]
+    python scripts/power/pw_fail_fix.py --store BHY (--split <split.json> | --pos PO-1 PO-2 | --pos-file <file>) [--commit]
         [--round 1] [--out <dir>] [--max-fix 80] [--max-per-sku 0]
 
 产物（默认与 pipeline 其他步骤同目录）
@@ -37,6 +37,11 @@ from __future__ import annotations
 
 import argparse
 import json
+from html import unescape
+from pathlib import Path
+from datetime import date
+from threading import RLock
+from contextlib import contextmanager
 import os
 import re
 import sys
@@ -57,7 +62,7 @@ WH_ORDER = ("加州3仓", "kansas仓")
 #: 只有这两种状态才能自动修。`已下单` 绝不能再「下单代发」（会重复下单）
 FIXABLE = ("下单失败", "未下单")
 #: 「订单当前那个 Fnsku」在「下单错误提醒」里长这样：`…-sku:D14450IAA5H库存不足发货`
-CUR = re.compile(r"sku:([A-Z0-9]{8,})")
+CUR = re.compile(r"sku\s*[:：]\s*([A-Z0-9]{8,})", re.I)
 
 
 # ---------------------------------------------------------------- 纯函数（可单测）
@@ -82,11 +87,11 @@ def norm_wh(wh: str) -> str:
 def detect_cur_fn(status: str, err: str) -> str:
     """从「下单错误提醒」取订单**当前**的 Fnsku（同仓换 Fnsku 时必须排除它）。"""
     m = CUR.search(str(err or ""))
-    return m.group(1) if m else ""
+    return m.group(1).upper() if m else ""
 
 
 def _num(x) -> float:
-    m = re.match(r"-?[\d.]+", str(x or ""))
+    m = re.match(r"-?\d+(?:\.\d+)?", str(x or "").strip())
     return float(m.group(0)) if m else -1.0
 
 
@@ -96,12 +101,17 @@ def _why(pick: dict, cur_fn: str) -> str:
         "（≠ 订单当前 %s）" % cur_fn if cur_fn else "")
 
 
+def _stock_rows(pw, seller_sku: str) -> list:
+    """兼容之前调用独立脚本的工具，解析仅由公共模块负责。"""
+    return ST.stock_rows(pw, seller_sku)
+
+
 def plan_row(order: dict, rows: list, left: dict) -> dict:
     """给**一个**失败单定方案（纯函数，不碰网络）。
 
     order: `{"po","id","status","sku","wh","err"}`（hwc_shop 行）
-    rows : 该 SKU 在库存页的全部行（`pw_hwc_stock.stock_rows` 的产物）
-    left : `{fnsku: 剩余可分配代发库存}`，**跨单共享**（同一 Fnsku 不许被两单同时分走）
+    rows : 该 SKU 在库存页的全部仓库行
+    left : `{(仓库, fnsku): 剩余可分配代发库存}`，兼容旧调用方的 fnsku 键
 
     返回 `{"po","plan","from_wh","to_wh","cur_fn","fnsku","avail","age","why"}`
     """
@@ -111,14 +121,20 @@ def plan_row(order: dict, rows: list, left: dict) -> dict:
     out = {"po": po, "plan": "MANUAL", "from_wh": wh0, "to_wh": wh0,
            "cur_fn": cur_fn, "fnsku": "", "avail": "", "age": "", "why": ""}
 
+    if order.get("manual_reason"):
+        out["why"] = order["manual_reason"]
+        return out
     if str(order.get("status") or "") not in FIXABLE:
         out["why"] = "状态「%s」不是下单失败 → 不自动改" % (order.get("status") or "")
         return out
+    if re.search(r"\s+/\s+|[,，\r\n]", str(order.get("sku") or "")):
+        out["why"] = "多产品或异常 SKU，需逐行人工确认"
+        return out
+    if wh0 not in WH_ORDER:
+        out["why"] = "发货仓为空或不在支持范围"
+        return out
     if not rows:
         out["why"] = "库存页查无此 Seller sku（命名可能不对，需人工核对）"
-        return out
-    if not wh0:
-        out["why"] = "订单没有发货仓（页面为空）→ 需人工确认发哪个仓"
         return out
 
     def pool(wh: str) -> list:
@@ -127,13 +143,13 @@ def plan_row(order: dict, rows: list, left: dict) -> dict:
         for r in rows:
             if norm_wh(r.get("wh")) != wh:
                 continue
-            fn = str(r.get("fnsku") or "")
+            fn = str(r.get("fnsku") or "").strip().upper()
             avail = _num(r.get("avail"))
-            if not fn or avail <= 0:
+            if not fn or avail < 1:
                 continue
-            if left.get(fn, avail) <= 0:
+            if left.get((wh, fn), left.get(fn, avail)) < 1:
                 continue                       # 已被前面几单分完
-            got.append(dict(r, avail_n=avail, age_n=_num(r.get("age"))))
+            got.append(dict(r, fnsku=fn, age=r.get("age", ""), avail_n=avail, age_n=_num(r.get("age"))))
         got.sort(key=lambda r: (-r["age_n"], -r["avail_n"]))
         return got
 
@@ -174,21 +190,30 @@ def plan_row(order: dict, rows: list, left: dict) -> dict:
     return out
 
 
-def build_plan(orders: list, stock_by_sku: dict, per_sku_limit: int = 0) -> list:
+def build_plan(orders: list, stock_by_sku: dict, per_sku_limit: int = 0, stock_errors=None) -> list:
     """批量定方案（纯函数）：**同一 SKU 的多单共享同一份库存余量**，防超分。
 
     stock_by_sku: `{seller_sku: rows}`（库存按 Seller sku 查一次、多单复用）
     per_sku_limit: 0=不限；>0 时一个 SKU 本轮最多动几单
     """
-    left_by_sku: dict = {}
+    # 同仓同批次的别名共享余量，不同仓独立计数。
+    left = {}
+    for records in stock_by_sku.values():
+        for row in records or []:
+            fn = str(row.get("fnsku") or "").strip().upper()
+            avail = _num(row.get("avail"))
+            key = (norm_wh(row.get("wh")), fn)
+            left[key] = min(left.get(key, avail), avail)
+    counts = Counter(o.get("po") for o in orders)
     cnt: Counter = Counter()
     out = []
     for o in orders:
         sku_q = str(o.get("seller_sku") or "")
         rows = stock_by_sku.get(sku_q) or []
-        left = left_by_sku.setdefault(sku_q, {})
-        for r in rows:
-            left.setdefault(str(r.get("fnsku") or ""), _num(r.get("avail")))
+        if not o.get("po") or counts[o["po"]] != 1:
+            o = dict(o, manual_reason="单号为空或重复")
+        elif sku_q in (stock_errors or {}):
+            o = dict(o, manual_reason="库存查询失败，不能判断是否有货")
         if per_sku_limit and cnt[sku_q] >= per_sku_limit:
             out.append({"po": o.get("po") or "", "plan": "MANUAL",
                         "from_wh": norm_wh(o.get("wh")), "to_wh": "",
@@ -198,10 +223,36 @@ def build_plan(orders: list, stock_by_sku: dict, per_sku_limit: int = 0) -> list
             continue
         p = plan_row(o, rows, left)
         if p["plan"] in ("SAME_WH", "CROSS_WH", "RETRY"):
-            left[p["fnsku"]] = left.get(p["fnsku"], 0) - 1
+            left[(p["to_wh"], p["fnsku"])] -= 1
             cnt[sku_q] += 1
         out.append(p)
     return out
+
+
+def revalidate_plan(pw, plan, log=print):
+    """跨进程执行时只允许原方案仍成立的订单，不自动切换到新的仓库或批次。"""
+    orders, stocks, errors = [], {}, set()
+    for p in plan:
+        sku = str(p.get("sku") or "").strip()
+        q = ST.relax(sku)
+        order = dict(po=p["po"], sku=sku, seller_sku=q, wh=p.get("from_wh"),
+                     status=p.get("status"), err=p.get("err", ""))
+        orders.append(order)
+        if not q or not p.get("id") or p.get("status") != "下单失败":
+            order["manual_reason"] = "旧方案缺少原单信息，需重新扫描"
+            continue
+        if q not in stocks and q not in errors:
+            try:
+                stocks[q] = ST.stock_rows(pw, q)
+            except (Exception, SystemExit):
+                errors.add(q)
+    verified = []
+    for p, fresh in zip(plan, build_plan(orders, stocks, stock_errors=errors)):
+        if all(fresh[k] == p.get(k) for k in ("plan", "from_wh", "to_wh", "fnsku")):
+            verified.append(p)
+        else:
+            log("   %s 方案复核不通过，跳过：%s" % (p["po"], fresh["why"]))
+    return verified
 
 
 def cap_plan(plan: list, max_fix: int) -> list:
@@ -233,10 +284,11 @@ def summarize(plan: list, fixed_ok: list | None = None) -> dict:
 # ---------------------------------------------------------------- 网络部分
 
 
-def scan(pos: list, start: str, end: str, log=print) -> list:
+def scan(pos: list, start: str, end: str, log=print, pw=None) -> list:
     """按参考单号批量查 hwc_shop 当前状态（只读，走接口不开浏览器）。"""
-    pw = S.PW()
-    pw.login()
+    if pw is None:
+        pw = S.PW()
+        pw.login()
     rows: list = []
     for i in range(0, len(pos), 60):
         rows += P.query(pw, pos[i:i + 60], start=start, end=end)["rows"]
@@ -247,9 +299,7 @@ def scan(pos: list, start: str, end: str, log=print) -> list:
 #: 本店在帕沃尔里的店铺 ID（BEL / BHY 不同；由 `--store` 决定，见 main）
 STORE_SHOP_ID = "634418227477419"
 
-#: 复用同一个 `S.PW()` 会话（`fix_one_sku` 要用它调选品器拿三件套）。
-#: 每次新建会重新登录，白耗几秒，所以模块级缓存一份。
-_PW_SESSION: dict = {}
+_EDIT_LOCK = RLock()
 
 
 def _open_split(pos: list, tag: str, log=print) -> "object":
@@ -282,89 +332,156 @@ def _open_split(pos: list, tag: str, log=print) -> "object":
     return pg
 
 
-def apply_one(pg, item: dict, commit: bool, log=print) -> dict:
-    """执行一单：跨仓先改仓（回读校验）→ 改 Fnsku（回读校验）。**不在这一步下单**。"""
-    import pw_hwc_flow as FL  # noqa: PLC0415
-    # ★ 2026-12-10：上一单的 `fix_one_sku` 会把页面留在编辑页，处理下一单前先回列表页，
-    #   否则后续的 do_query / 勾选都落在错误的页面上（真机 BSGL 就是因此 0 行）。
+class _Blocked(Exception):
+    """只包含可写入报告的本地校验原因。"""
+
+
+def _product(pw, oid):
+    import pw_fix_by_fnsku as FX
+    pairs = FX.read_form(pw, oid)
+    fields = {}
+    for key, value in pairs:
+        fields.setdefault(key, []).append(str(value or "").strip())
+    keys = ("huan_id[]", "ck_sku[]", "pname[]", "products_nums[]")
+    if any(len(fields.get(k, [])) != 1 for k in keys):
+        raise _Blocked("产品多行或字段不全")
+    pid, sku, name, qty = (fields[k][0] for k in keys)
+    if not pid or not sku or "," in sku or "," in pid or qty != "1":
+        raise _Blocked("产品异常或不是单件订单，需人工核对")
+    address = tuple(fields.get(k, [""])[0] for k in ("country", "city", "city_name", "district"))
+    if not address[0]:
+        raise _Blocked("收件国家为空，禁止改单")
+    return (pid, sku, name), address
+
+
+def _template_line_id(pw, oid, line_id):
+    """部分编辑页给新增空行也写入固定 huan_id，它不是选品器 pid。"""
+    if not line_id.isdecimal():
+        return False
+    html = pw.get("hwc_shop.php?act=edit_order&id=%s" % oid)
+    for line in html.splitlines():
+        if ("str_html" in line and 'type="hidden"' in line and 'name="huan_id[]"' in line
+                and f'value="{line_id}"' in line):
+            return True
+    return False
+
+
+@contextmanager
+def _selected_product(flow, picker, pw, pick):
+    """旧版流程只接受默认仓选品；仅为本次会话和目标商品复用预检结果。"""
+    with _EDIT_LOCK:
+        lookup, old_commit = picker.picker_lookup, flow.COMMIT
+
+        def selected(session, fnsku, *args, **kwargs):
+            if session is pw and fnsku == pick["ck_sku"]:
+                return pick
+            return lookup(session, fnsku, *args, **kwargs)
+
+        try:
+            picker.picker_lookup = selected
+            flow.COMMIT = True
+            yield
+        finally:
+            flow.COMMIT = old_commit
+            picker.picker_lookup = lookup
+
+
+def _current(pg, po, oid, wh, sku=None):
+    import pw_hwc_flow as FL
+    rows = FL.do_query(pg, [po], shop_id=STORE_SHOP_ID, wait=40)
+    if len(rows) != 1 or rows[0].get("po") != po:
+        raise _Blocked("订单缺失或不唯一")
+    row = rows[0]
+    actual = str(row.get("id") or "").strip()
+    if not actual or (oid and actual != str(oid)) or row.get("status") not in FIXABLE:
+        raise _Blocked("订单 ID 或状态不符")
+    if norm_wh(row.get("wh")) != wh:
+        raise _Blocked("仓库回读不符，不改 Fnsku")
+    if sku and str(row.get("sku") or "").strip() != sku:
+        raise _Blocked("订单商品已变化，请重新扫描")
+    return actual
+
+
+def apply_one(pg, item: dict, commit: bool, log=print, pw=None) -> dict:
+    """逐单预检；改仓 → 回读 → 成套换货 → 独立回读。下单由 place 负责。"""
+    po, plan = item.get("po"), item.get("plan")
+    r = dict(po=po, plan=plan, ok=False, why="", steps=[], dry=not commit,
+             warehouse_changed=False, sku_changed=False, partial=False,
+             commit_uncertain=False, would_apply=False)
+    if plan == "RETRY":
+        r.update(ok=True, would_apply=True, why="直接重试，不改单")
+        return r
+    fn = str(item.get("fnsku") or "").strip()
+    src, dst = norm_wh(item.get("from_wh")), norm_wh(item.get("to_wh"))
+    cross = plan == "CROSS_WH"
+    if (not po or not fn or plan not in ("SAME_WH", "CROSS_WH")
+            or src not in WH_ORDER or dst not in WH_ORDER or cross != (src != dst)):
+        r["why"] = "方案无效或缺少目标商品"
+        return r
+    stage = "改单预检"
     try:
+        import pw_hwc_flow as FL
+        import pw_fix_by_fnsku as FX
         FL.ensure_page(pg)
         FL.arm(pg)
-    except Exception:  # noqa: BLE001
-        pass
-    r = {"po": item["po"], "plan": item["plan"], "ok": False, "steps": [], "why": ""}
-
-    # ★ 2026-12-09 用户令「继续重新下单」：RETRY = 当前 Fnsku 有货，不改仓、不改 SKU，
-    #   直接交给后面的 place() 下单代发。这里只标记 ok，避免 fix_one_sku 把有货的 SKU 改掉。
-    if item["plan"] == "RETRY":
-        r["steps"].append({"retry": item.get("fnsku") or "", "ok": True,
-                           "why": item.get("why") or ""})
-        r["ok"] = True
-        return r
-
-    if item["plan"] == "CROSS_WH":
-        wh = item["to_wh"]
-        if wh not in FL.CK:
-            r["why"] = "仓名 %r 不在下拉表里（只有 %s）" % (wh, list(FL.CK))
-            return r
-        # ★ 2026-11-07 真机（截图「请选择需要操作的数据」）：
-        #   顺序**必须**是 查询 → 勾选 → 选下拉 → 提交。
-        #   反了（先选下拉再传单号查询）会被查询清掉勾选，提交时平台回「请选择需要操作的数据」。
-        qr = FL.do_query(pg, [item["po"]], shop_id=STORE_SHOP_ID, wait=40)
-        hit0 = [x for x in qr if str(x.get("po")) == item["po"]]
-        if not hit0:
-            r["why"] = "改仓前页面上查不到这一单 → 不动"
-            return r
-        n_chk = FL.set_checks(pg, [hit0[0]["id"]])
-        FL.goto_batch_zone(pg)
+        oid = _current(pg, po, item.get("id"), src, item.get("sku"))
+        if pw is None:
+            pw = S.PW()
+            pw.login()
+        before, address = _product(pw, oid)
+        pick = dict(FX.picker_lookup(pw, fn, ck=FL.CK[dst]) or {})
+        target = tuple(unescape(str(pick.get(k) or "")).strip() for k in ("pid", "ck_sku", "pname"))
+        if not all(target) or target[1].upper() != fn.upper():
+            raise _Blocked("目标仓选品信息不完整或 Fnsku 不符")
+        pick.update(pid=target[0], ck_sku=target[1], pname=target[2])
         if not commit:
-            r["steps"].append({"query": item["po"], "checked": n_chk, "setwh": wh,
-                               "ok": bool(n_chk), "dry": True})
-        else:
-            if not n_chk:
-                r["why"] = "勾选失败（0 单）→ 不提交"
-                return r
-            info = FL.set_selects(pg, wh)
+            r.update(would_apply=True, why="预检通过，未提交")
+            return r
+        if cross:
+            stage = "改仓"
+            _current(pg, po, oid, src, item.get("sku"))
+            if FL.set_checks(pg, [oid]) != 1:
+                raise _Blocked("勾选数量异常，不改仓")
+            FL.goto_batch_zone(pg)
+            store = next((s for s, sid in FL.SHOP_IDS.items() if sid == STORE_SHOP_ID), "")
+            info = FL.set_selects(pg, dst, platform=FL.platform_of_store(store))
             if not info.get("chqd"):
-                r["steps"].append({"setwh": info, "ok": False})
-                r["why"] = "拿不到「temu官方面单」渠道 id → 不改仓（免得发错渠道）"
-                return r
+                raise _Blocked("未确认出货渠道")
+            r["commit_uncertain"] = True
             FL.click_submit(pg)
             time.sleep(8)
             FL.arm(pg)
-            after = FL.do_query(pg, [item["po"]], shop_id=STORE_SHOP_ID, wait=40)
-            hit = [x for x in after if str(x.get("po")) == item["po"]]
-            got = norm_wh(hit[0].get("wh")) if hit else ""
-            if got != norm_wh(wh):
-                # ★ 仓没改上就停：否则按原缺货仓再下一次，白耗一轮
-                r["steps"].append({"setwh": info, "readback_wh": (hit[0].get("wh") if hit else ""),
-                                   "ok": False})
-                r["why"] = "改仓后回读不符（期望 %s，读到 %r）→ 不改 Fnsku、不下单" % (
-                    wh, hit[0].get("wh") if hit else "")
-                return r
-            r["steps"].append({"setwh": info, "readback_wh": wh, "ok": True})
+            _current(pg, po, oid, dst)
+            r.update(warehouse_changed=True, commit_uncertain=False)
+            r["steps"].append({"readback_wh": dst, "ok": True})
+            if _product(pw, oid) != (before, address):
+                raise _Blocked("改仓后商品或地址发生变化")
 
-    # ★★ 2026-12-10：必须传 pw 进去，`fix_one_sku` 才能拿到选品器三件套
-    #   （huan_id / ck_sku / pname）成套替换。不传就只能改 ck_sku 文本，
-    #   服务端按 huan_id 认货 ⇒ 订单实际没换，重下仍报旧 Fnsku 库存不足。
-    try:
-        _pw = S.PW()
-        _pw.login()
-        _PW_SESSION.update({"pw": _pw})
-    except Exception:  # noqa: BLE001
-        pass
-    fx = FL.fix_one_sku(pg, str(item.get("id") or item["po"]), item["fnsku"],
-                        pw=_PW_SESSION.get("pw"))
-    r["steps"].append({"fix_sku": {"old": fx.get("old"), "new": fx.get("new") or item["fnsku"],
-                                   "three": fx.get("three")},
-                       "ok": bool(fx.get("ok"))})
-    r["ok"] = bool(fx.get("ok")) and all(s.get("ok") for s in r["steps"])
-    if not r["ok"]:
-        r["why"] = fx.get("why") or "改单后回读不符"
+        stage = "换货"
+        changed = before != target
+        if changed:
+            # 旧 helper 默认查加州仓且使用模块级开关；限本次调用并自动恢复。
+            with _selected_product(FL, FX, pw, pick):
+                r["commit_uncertain"] = True
+                fx = FL.fix_one_sku(pg, oid, target[1], pw=pw)
+            if fx.get("dry") or not fx.get("three"):
+                raise _Blocked("未确认成套提交")
+        actual, current_address = _product(pw, oid)
+        if actual[1:] != target[1:] or current_address != address:
+            raise _Blocked("SKU、品名或地址回读不符")
+        if actual[0] != target[0]:
+            if not _template_line_id(pw, oid, actual[0]):
+                raise _Blocked("商品 ID 回读不符且未确认是页面行号")
+            r["steps"].append({"id_type": "template_line", "ok": True})
+        r["steps"].append({"fix_sku": {"old": before[1], "new": target[1]}, "ok": True})
+        r.update(ok=True, sku_changed=changed, commit_uncertain=False)
+    except (Exception, SystemExit) as exc:
+        r["partial"] = r["warehouse_changed"]
+        r["why"] = stage + "：" + (str(exc) if isinstance(exc, _Blocked) else type(exc).__name__)
     return r
 
 
-def place(pg, pos: list, commit: bool, log=print) -> dict:
+def place(pg, pos: list, commit: bool, log=print, expected=None) -> dict:
     """重新下单代发 + 回读状态（只对**已改成功**的单做）。"""
     import pw_hwc_flow as FL  # noqa: PLC0415
     if not pos:
@@ -378,26 +495,58 @@ def place(pg, pos: list, commit: bool, log=print) -> dict:
     try:
         FL.ensure_page(pg)
         FL.arm(pg)
-    except Exception:  # noqa: BLE001
-        pass
-    rows = FL.do_query(pg, pos, shop_id=STORE_SHOP_ID, wait=40)
-    want = set(pos)
-    got = [x for x in rows if str(x.get("po")) in want]
-    if len(got) < len(pos):
-        log("   ⚠ 只查到 %d/%d 单（没查到的**不下单**）" % (len(got), len(pos)))
-    if not commit or not got:
-        return {"place": "dry-run", "queried": len(got)}
-    n = FL.set_checks(pg, [x["id"] for x in got])
-    log("   勾选 %d 单" % n)
-    # ★ 只对**这批**勾选：set_checks 会把其他行取消勾选（含刚才改仓的说明）
-    FL.click_xiadan(pg)
-    st = FL.wait_xiadan(pg, n)
-    FL.arm(pg)
-    # ★ 回读同样必须带 shop_id（漏了会按 BEL 筛，SHEIN 店永远读不到）
-    rows2 = FL.do_query(pg, pos, shop_id=STORE_SHOP_ID, wait=40)
-    after = Counter(str(x.get("status")) for x in rows2)
-    ok_po = [str(x.get("po")) for x in rows2 if str(x.get("status")) == "已下单"]
-    return {"place": "ok", "checked": n, "wait": st, "after": dict(after), "ok_po": ok_po}
+        if len(set(pos)) != len(pos) or not all(pos):
+            raise _Blocked("单号为空或重复")
+        rows = FL.do_query(pg, pos, shop_id=STORE_SHOP_ID, wait=40)
+        if Counter(x.get("po") for x in rows) != Counter(pos):
+            raise _Blocked("查询结果缺单、重复或含其他订单")
+        ids = {x["po"]: str(x.get("id") or "").strip() for x in rows}
+        if not all(ids.values()) or len(set(ids.values())) != len(pos):
+            raise _Blocked("订单 ID 为空或重复")
+        if any(x.get("status") not in (*FIXABLE, "已下单") for x in rows):
+            raise _Blocked("存在不可下单状态")
+        if any(re.search(r"\s+/\s+|[,，\r\n]", str(x.get("sku") or ""))
+               for x in rows if x["status"] in FIXABLE):
+            raise _Blocked("下单前发现多产品订单")
+        if commit and expected is not None:
+            store = next((s for s, sid in FL.SHOP_IDS.items() if sid == STORE_SHOP_ID), None)
+            if not store:
+                raise _Blocked("无店铺映射")
+            channel = FL.PLATFORM_ROUTE[FL.platform_of_store(store)][1]
+            for row in rows:
+                if row["status"] == "已下单":
+                    continue
+                p = expected[row["po"]]
+                sku = p["sku"] if p["plan"] == "RETRY" else p["fnsku"]
+                if (not p.get("id") or str(p["id"]) != ids[row["po"]]
+                        or norm_wh(row.get("wh")) != p["to_wh"]
+                        or str(row.get("qd") or "").strip().casefold() != channel.casefold()
+                        or not sku or row.get("sku") != sku):
+                    raise _Blocked("下单前 ID、仓库、渠道或 SKU 与方案不符：" + row["po"])
+        pending = [ids[x["po"]] for x in rows if x["status"] in FIXABLE]
+        if not commit:
+            return {"place": "dry-run", "queried": len(rows), "pending": len(pending), "ok_po": []}
+        if not pending:
+            return {"place": "ok", "checked": 0, "ok_po": list(pos)}
+        n = FL.set_checks(pg, pending)
+        if n != len(pending):
+            raise _Blocked("实际勾选数与待下单数不符")
+    except (Exception, SystemExit) as exc:
+        return {"place": "blocked", "ok_po": [],
+                "why": str(exc) if isinstance(exc, _Blocked) else type(exc).__name__}
+    try:
+        FL.click_xiadan(pg)
+        st = FL.wait_xiadan(pg, n)
+        FL.arm(pg)
+        rows2 = FL.do_query(pg, pos, shop_id=STORE_SHOP_ID, wait=40)
+        counts = Counter(x.get("po") for x in rows2)
+        ok = [x["po"] for x in rows2 if x.get("po") in ids and counts[x["po"]] == 1
+              and x.get("status") == "已下单" and str(x.get("id") or "") == ids[x["po"]]]
+        return {"place": "ok" if len(ok) == len(pos) else "unconfirmed",
+                "checked": n, "wait": st, "ok_po": ok,
+                "after": dict(Counter(x.get("status") for x in rows2))}
+    except (Exception, SystemExit) as exc:
+        return {"place": "unconfirmed", "ok_po": [], "why": type(exc).__name__}
 
 
 # ---------------------------------------------------------------- main
@@ -410,14 +559,17 @@ def main() -> int:
         pass
     ap = argparse.ArgumentParser(description="帕沃尔下单失败自动修复（扫描→定方案→改单→下单）")
     ap.add_argument("--store", required=True)
-    ap.add_argument("--split", required=True, help="split.json（取帕沃尔那份的单号）")
+    inputs = ap.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--split", help="split.json（取帕沃尔那份的单号）")
+    inputs.add_argument("--pos", nargs="+", action="extend", help="指定失败 PO，可重复")
+    inputs.add_argument("--pos-file", help="指定失败 PO 文件，UTF-8")
     ap.add_argument("--out", default="", help="产物目录（默认 split.json 所在目录）")
     ap.add_argument("--round", type=int, default=1)
     ap.add_argument("--commit", action="store_true", help="真改真下单；不给就只出方案")
     ap.add_argument("--max-fix", type=int, default=80, help="本轮最多动几单（默认 80）")
     ap.add_argument("--max-per-sku", type=int, default=0, help="同 SKU 本轮最多动几单（0=不限）")
     ap.add_argument("--start", default="2026-10-01")
-    ap.add_argument("--end", default="2026-12-31")
+    ap.add_argument("--end", default=date.today().isoformat())
     a = ap.parse_args()
 
     global STORE_SHOP_ID
@@ -425,7 +577,10 @@ def main() -> int:
     # ★★ 2026-12-10 修：**不许静默回落到 BEL**。以前查不到就套 BEL 的店铺 ID，
     #   于是 SHEIN 店（BS/BD/BAN/BE）/ KLS 的单永远「查询没刷新出结果」，
     #   重试再多也没用（真机 BSGL fail_fix 连续 3 次 0 行）。现在缺 ID 直接报错停。
-    _sid = _F.SHOP_IDS.get((a.store or "").upper())
+    key = a.store.strip().casefold()
+    if key == "kls":
+        key = "kinglamansport"
+    _sid = next((sid for store, sid in _F.SHOP_IDS.items() if store.casefold() == key), None)
     if not _sid:
         print("[FAIL] 店铺 %s 没有帕沃尔店铺 ID（见 pw_hwc_flow.SHOP_IDS / "
               "pw_update_orders.SHOPS）→ 不能查单，先补映射" % a.store,
@@ -433,14 +588,28 @@ def main() -> int:
         return 2
     STORE_SHOP_ID = _sid
 
-    if not os.path.exists(a.split):
-        print("[FAIL] 找不到拆分结果 %s" % a.split, file=sys.stderr)
+    try:
+        if (min(a.max_fix, a.max_per_sku) < 0 or a.round < 1
+                or date.fromisoformat(a.start) > date.fromisoformat(a.end)):
+            raise ValueError
+        if a.split:
+            split = json.loads(Path(a.split).read_text(encoding="utf-8-sig"))
+            numbers = [str(r["ord"]).strip() for r in split["groups"].get("PW", [])]
+            pattern = r"[A-Za-z0-9_-]+"
+        else:
+            text = " ".join(a.pos) if a.pos else Path(a.pos_file).read_text(encoding="utf-8-sig")
+            numbers = [v.upper() for v in re.split(r"[\s,，]+", text) if v]
+            pattern = r"PO-[A-Z0-9]+(?:-[A-Z0-9]+)*"
+            if not numbers:
+                raise ValueError
+        if any(not re.fullmatch(pattern, v) for v in numbers):
+            raise ValueError
+        pos = list(dict.fromkeys(numbers))
+        out_dir = a.out or os.path.dirname(os.path.abspath(a.split or a.pos_file or "orders.txt"))
+        os.makedirs(out_dir, exist_ok=True)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        print("[FAIL] 请检查日期、上限、文件和单号格式；单号列表只填 PO", file=sys.stderr)
         return 2
-    split = json.load(open(a.split, encoding="utf-8"))
-    pos = [str(r.get("ord")) for r in ((split.get("groups") or {}).get("PW") or [])
-           if r.get("ord")]
-    out_dir = a.out or os.path.dirname(os.path.abspath(a.split))
-    os.makedirs(out_dir, exist_ok=True)
     tag = "round%d" % a.round
 
     def log(s):
@@ -451,7 +620,9 @@ def main() -> int:
         log("   帕沃尔 0 单，跳过")
         return 0
 
-    rows = scan(pos, a.start, a.end, log=log)
+    pw = S.PW()
+    pw.login()
+    rows = scan(pos, a.start, a.end, log=log, pw=pw)
     want = set(pos)
     # ★ 只处理**本次拆给帕沃尔**的单：恒信那份在这里必然「未下单」，动它会乱下单
     mine = [x for x in rows if str(x.get("po")) in want]
@@ -459,23 +630,40 @@ def main() -> int:
     log("   状态分布 %s；可修候选 %d 单"
         % (dict(Counter(str(x.get("status")) for x in mine)), len(bad)))
 
-    pw = S.PW()
-    pw.login()
     stock_by_sku: dict = {}
+    stock_errors = set()
     orders = []
-    for x in bad:
-        sku = str(x.get("sku") or "").split(" / ")[0].strip()
+    by_number = {po: [] for po in pos}
+    for x in mine:
+        by_number[x["po"]].append(x)
+    for po, hits in by_number.items():
+        if len(hits) != 1:
+            orders.append(dict(po=po, manual_reason="扫描缺单" if not hits else "扫描重复"))
+            continue
+        x = hits[0]
+        if x.get("status") == "已下单":
+            continue
+        sku = str(x.get("sku") or "").strip()
+        if x.get("status") not in FIXABLE or (not a.split and x["status"] != "下单失败"):
+            orders.append(dict(x, manual_reason="非本轮失败订单"))
+            continue
+        if not x.get("id") or not sku or re.search(r"\s+/\s+|[,，\r\n]", sku):
+            orders.append(dict(x, manual_reason="缺少 ID、SKU 或包含多个产品"))
+            continue
         q = ST.relax(sku)
+        if not q:
+            orders.append(dict(x, manual_reason="无法识别 Seller SKU"))
+            continue
         orders.append({"po": x.get("po"), "id": x.get("id"), "status": x.get("status"),
                        "sku": sku, "seller_sku": q, "wh": x.get("wh"), "err": x.get("err")})
-        if q not in stock_by_sku:
+        if q not in stock_by_sku and q not in stock_errors:
             try:
-                stock_by_sku[q] = ST.stock_rows(pw, q)
-            except Exception as ex:  # noqa: BLE001
-                stock_by_sku[q] = []
-                log("   [warn] 查库存失败 %s：%s" % (q, str(ex)[:80]))
+                stock_by_sku[q] = _stock_rows(pw, q)
+            except (Exception, SystemExit):
+                stock_errors.add(q)
+                log("   [warn] 查库存失败 %s" % q)
 
-    plan = cap_plan(build_plan(orders, stock_by_sku, per_sku_limit=a.max_per_sku), a.max_fix)
+    plan = cap_plan(build_plan(orders, stock_by_sku, a.max_per_sku, stock_errors), a.max_fix)
     by_po = {str(o["po"]): o for o in orders}
     fixable = [p for p in plan if p["plan"] in ("SAME_WH", "CROSS_WH", "RETRY")]
     for p in fixable:
@@ -487,31 +675,35 @@ def main() -> int:
             % (p["plan"], p["po"], p["from_wh"] or "-", p["to_wh"] or "-",
                p["cur_fn"] or "-", p["fnsku"] or "-", p["why"]))
     plan_p = os.path.join(out_dir, "hwc_fail_%s.json" % tag)
-    json.dump(plan, open(plan_p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    Path(plan_p).write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
     log("   方案落盘 %s" % plan_p)
 
     res = {"plan": summarize(plan), "items": [], "place": None, "fixed_ok": []}
     if fixable:
-        pg = _open_split([p["po"] for p in fixable], tag, log=log)
+        try:
+            pg = _open_split([p["po"] for p in fixable], tag, log=log)
+        except (Exception, SystemExit) as exc:
+            log("页面初始化失败：" + type(exc).__name__)
+            return 2
         for p in fixable:
-            r = apply_one(pg, p, a.commit, log=log)
+            r = apply_one(pg, p, a.commit, log=log, pw=pw)
             res["items"].append(r)
-            log("   %s %-26s %s" % ("OK  " if r["ok"] else "FAIL", p["po"], r["why"]))
-        ok_po = [r["po"] for r in res["items"] if r["ok"]]
-        res["place"] = place(pg, ok_po, a.commit, log=log)
-        fixed_ok = list((res["place"] or {}).get("ok_po") or [])
-        if not a.commit:
-            fixed_ok = ok_po          # dry-run：只算"改单成功"，不代表下单成功
+            label = "预演" if r["would_apply"] and not a.commit else ("OK" if r["ok"] else "FAIL")
+            log("   %s %-26s %s" % (label, p["po"], r["why"]))
+        eligible = "ok" if a.commit else "would_apply"
+        ok_po = [r["po"] for r in res["items"] if r[eligible]]
+        res["place"] = place(pg, ok_po, a.commit, log=log, expected={p["po"]: p for p in fixable})
+        fixed_ok = list(res["place"].get("ok_po", [])) if a.commit else []
         res["fixed_ok"] = fixed_ok
         res["plan"] = summarize(plan, fixed_ok)
     res_p = os.path.join(out_dir, "hwc_fail_fix_%s.json" % tag)
-    json.dump(res, open(res_p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    Path(res_p).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
     log("[失败修复] 小结 %s｜%s" % (json.dumps(res["plan"], ensure_ascii=False), res_p))
-    # 「改单失败」本身不算异常（下一轮还能再试），只有**改成功了但下单没成**才值得报警
-    placed = set((res["place"] or {}).get("ok_po") or [])
-    stuck = [po for po in (res.get("fixed_ok") or []) if a.commit and po not in placed]
+    placed = set(res["fixed_ok"])
+    stuck = [r["po"] for r in res["items"] if a.commit and (
+        r["partial"] or r["commit_uncertain"] or (r["ok"] and r["po"] not in placed))]
     if stuck:
-        log("   ⚠ 改单成功但重新下单没成：%s" % ", ".join(stuck[:8]))
+        log("   ⚠ 部分完成或未确认下单，请核对：%s" % ", ".join(stuck[:8]))
         return 42
     return 0
 

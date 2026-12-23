@@ -17,6 +17,7 @@ import json
 import os
 import re
 import sys
+from html import unescape
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                 "pw_orders", "lib"))
@@ -52,26 +53,39 @@ def stock_rows(pw: S.PW, seller_sku: str) -> list:
     """查一个 Seller sku，返回 [{fnsku, seller, wh, avail, age, in_at}]。"""
     url = "stock.php?act=list&code=%s&keywords=&ck_sku=&ck=&pb=1" % urllib.parse.quote(seller_sku)
     h = pw.get(url, referer="stock.php?act=list")
-    # ★ 库存页也保留大量被注释掉的旧列，不剥注释会导致列整体错位（实测踩过）
-    h = re.sub(r"<!--.*?-->", "", h, flags=re.S)
-    out = []
-    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", h, re.S):
-        tds = [_clean(t) for t in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
-        if len(tds) < 14:
+    return parse_stock_rows(h, seller_sku)
+
+
+def parse_stock_rows(page: str, seller_sku: str) -> list:
+    """主行前五列跨仓合并，仅在当前商品 rowspan 内继承 Fnsku、Seller SKU。"""
+    page = re.sub(r"<!--.*?-->", "", page, flags=re.S)
+    rows = []
+    remaining = 0
+    for tr in re.findall(r"<tr\b[^>]*>(.*?)</tr>", page, re.I | re.S):
+        cells = re.findall(r"<td\b([^>]*)>(.*?)</td>", tr, re.I | re.S)
+        values = [unescape(_clean(body)).strip() for _, body in cells]
+        if remaining:
+            tail = values
+        elif len(values) >= 14 and re.fullmatch(r"[A-Z0-9]{8,}", values[1], re.I):
+            fn, seller = values[1:3]
+            span = re.search(r"""\browspan\s*=\s*["']?(\d+)""", cells[1][0], re.I)
+            remaining = int(span[1]) if span else 1
+            tail = values[5:]
+        else:
             continue
-        fn = tds[1]
-        if not re.match(r"^[A-Z0-9]{8,}$", fn or ""):
+        # 去除注释后：仓库 +1 代发途中，+2 代发库存，+8 库龄。
+        if (remaining < 1 or len(tail) < 9 or not tail[0]
+                or not ("仓" in tail[0] or tail[0].casefold() == "kansas")
+                or not re.fullmatch(r"-?\d+", tail[2])):
+            raise ValueError("库存表仓库或代发库存列异常")
+        remaining -= 1
+        if relax(seller).casefold() != relax(seller_sku).casefold():
             continue
-        out.append({
-            "fnsku": fn,
-            "seller": tds[2],
-            "wh": tds[5],
-            "avail": tds[7],          # 代发库存
-            "avail2": tds[6],         # 代发途中
-            "age": tds[13],           # 库龄(天)
-            "in_at": tds[16] if len(tds) > 16 else "",
-        })
-    return out
+        rows.append(dict(fnsku=fn, seller=seller, wh=tail[0], avail=tail[2],
+                         avail2=tail[1], age=tail[8], in_at=tail[11] if len(tail) > 11 else ""))
+    if remaining:
+        raise ValueError("库存表跨仓数据不完整")
+    return rows
 
 
 def pick(rows: list, wh: str = "", min_avail: int = 1) -> list:
