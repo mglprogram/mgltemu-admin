@@ -39,15 +39,20 @@ BASE = "https://www.powerwarehouse.net/"
 LOGIN_URL = BASE + "login.php?act=login&lan="
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-BACKOFF = (1.0, 3.0, 8.0, 20.0)
+# ★ 2026-12-24：帕沃尔服务器是**间歇性超时**而不是全断（实测 4 次里 2 次 200、
+#   2 次 20s timeout），旧 DEFAULT 4 次 / 退避 (1,3,8,20)=32s 撑不过一段抖动，
+#   一批详情里撞上就整轮 rc=7。默认提到 8 次、退避 (1,2,4,8,12,20,30,45)，
+#   单请求最坏 ~122s + 8×20s 连接超时；仍可用环境变量覆盖。
+BACKOFF = (1.0, 2.0, 4.0, 8.0, 12.0, 20.0, 30.0, 45.0)
 
 #: 连接重试次数/退避可用环境变量覆盖（2026-11-24：帕沃尔夜间偶发 10060 超时，
-#: 库存抓取脚本把它调到 6 次 / 最长 ~72 秒，别的任务仍用默认 4 次）。
+#: 库存抓取脚本把它调到 6 次 / 最长 ~72 秒；2026-12-24 默认升到 8 次）。
 def _conn_tries() -> int:
     try:
-        return max(1, int(os.environ.get("PW_CONN_TRIES") or 0)) or 4
+        raw = int(os.environ.get("PW_CONN_TRIES") or 0)
+        return max(1, raw) if raw > 0 else 8
     except ValueError:
-        return 4
+        return 8
 
 
 def _backoff() -> tuple:

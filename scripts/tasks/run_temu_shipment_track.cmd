@@ -12,6 +12,11 @@ REM 2026-11-24: scheduled runs must never pop a Chrome window
 set "PW_UNATTENDED=1"
 set "PW_HEADED=0"
 set "no_proxy=*"
+REM 2026-12-24: PowerWarehouse is intermittently timing out (WinError 10060),
+REM not hard-down. Give pw_session enough connection retries/backoff so a
+REM transient burst does not fail the whole 12:05 run and wait for auto-repair.
+set "PW_CONN_TRIES=8"
+set "PW_CONN_BACKOFF=1,2,4,8,12,20,30,45"
 REM ============================================================
 REM  Shipment tracking (shipment-track)
 REM
