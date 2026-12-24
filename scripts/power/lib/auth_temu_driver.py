@@ -882,7 +882,10 @@ def probe_login_state(port: int, domain: str = "us", timeout_s: float = 14.0,
       只有连续观察满 `settle_s` 且期间一直是商家中心页，才判 OK。
 
     返回 `(状态, 落地 URL)`，状态取 `LOGIN_OK` / `LOGIN_LOST` / `LOGIN_UNKNOWN`。
-    `UNKNOWN` 时调用方应**保守按"已登录"处理**（不乱触发授权，避免风控）。
+    `UNKNOWN`（建页失败/超时未定）时调用方应延长预算重试一次（32s）；仍 `UNKNOWN`
+    就停下，**不要按已登录放行，也不要触发授权**（2026-12-24 Codex 优化版口径）。
+    `OK` 要求新页在目标域商家中心页**连续稳定** ≥ `settle_s`（默认 8s），
+    中途丢失/空白/离开业务页/CDP 异常会清零并重新计时。
     """
     # ★★ 2026-11-25：**先查 cookie**（即时且确定），缺关键 cookie 直接判 LOST ——
     #   不再依赖「等新页被服务端 replace」。BEL 就是被「新页先画出壳」骗过的。
@@ -921,12 +924,23 @@ def probe_login_state(port: int, domain: str = "us", timeout_s: float = 14.0,
         t0 = time.time()
         deadline = t0 + max(1.0, float(timeout_s))
         seen_login = False
-        last_seller, last_seen = "", ""
-        while time.time() < deadline:
+        stable_since, last_seen = None, ""
+        # 慢页面临近超时才落地时，在同一个标签上补足连续观察时间。
+        # 只对默认预算延长，显式短超时仍按调用方约定执行。
+        hard_stop = deadline + (float(settle_s) + float(gap) if timeout_s == 14.0 else 0)
+        while time.time() < deadline or (
+                stable_since is not None and time.time() < hard_stop
+                and time.monotonic() - stable_since < float(settle_s)):
             time.sleep(float(gap))
-            hit = [t for t in _pages_via_cdp(port)
-                   if (t.get("targetId") or t.get("id")) == tid]
+            try:
+                hit = [t for t in _pages_via_cdp(port)
+                       if (t.get("targetId") or t.get("id")) == tid]
+            except (OSError, ValueError):
+                # CDP 短暂超时或返回不完整 JSON，不能把中断算进稳定时间。
+                stable_since = None
+                continue
             if not hit:
+                stable_since = None
                 continue                        # target 注册是异步的，等它出现
             u = str(hit[0].get("url") or "")
             last_seen = u
@@ -935,11 +949,14 @@ def probe_login_state(port: int, domain: str = "us", timeout_s: float = 14.0,
                 seen_login, landed = True, u
                 break
             if _url_is_seller_page(u, domain=domain):
-                last_seller = u
+                if stable_since is None:
+                    stable_since = time.monotonic()
+            else:
+                stable_since = None
         if seen_login:
             state = LOGIN_LOST
-        elif last_seller and (time.time() - t0) >= float(settle_s):
-            state, landed = LOGIN_OK, last_seller
+        elif stable_since is not None and time.monotonic() - stable_since >= float(settle_s):
+            state, landed = LOGIN_OK, last_seen
         elif last_seen:
             landed = last_seen
         if log:
@@ -1144,8 +1161,7 @@ def _auto_login_fresh_page(port: int, log=None, shop: str = "",
         return False
     try:
         existing = [t for t in _pages_via_cdp(port)
-                    if "/login" in str(t.get("url") or "").lower()
-                    and "settle/seller-login" not in str(t.get("url") or "").lower()]
+                    if _auth_kind(t.get("url")) == "login"]
     except Exception:  # noqa: BLE001
         return False
     if not existing:
@@ -1172,8 +1188,7 @@ def _try_auto_login_page(port: int, log=None, shop: str = "") -> bool:
         return False
     try:
         pages = [t for t in _pages_via_cdp(port)
-                 if "/login" in str(t.get("url") or "").lower()
-                 or "seller-login" in str(t.get("url") or "").lower()]
+                 if _auth_kind(t.get("url")) == "login"]
     except Exception:  # noqa: BLE001
         return False
     for t in reversed(pages):              # 新的在后
@@ -1206,7 +1221,25 @@ def _try_auto_login_page(port: int, log=None, shop: str = "") -> bool:
     return False
 
 
-def find_auth_page(b):
+def _auth_kind(url, domain=None):
+    from urllib.parse import urlsplit, unquote
+    try:
+        u = urlsplit(str(url or ""))
+    except ValueError:
+        return None
+    if u.scheme != "https":
+        return None
+    path = unquote(u.path).lower().rstrip("/")
+    if u.hostname == "seller.kuajingmaihuo.com":
+        return {"/login": "login", "/settle/seller-login": "seller-login"}.get(path)
+    hosts = {"agentseller-us.temu.com": "us", "agentseller.temu.com": "cc"}
+    if path == "/auth/authentication" and u.hostname in hosts:
+        if domain is None or hosts[u.hostname] == domain:
+            return "authentication"
+    return None
+
+
+def find_auth_page(b, domain=None):
     """定位需要处理的页面：优先「授权确认框」tab（settle/seller-login，含条款checkbox+授权登录），其次 authentication 认证页。
 
     2026-08-29 实测坑：不要匹配 seller.kuajingmaihuo.com/login（卖家统一扫码/手机号登录页）——
@@ -1231,39 +1264,23 @@ def find_auth_page(b):
     except Exception:                                          # noqa: BLE001
         targets = []
     if targets:
-        login = [t for t in targets
-                 if "settle/seller-login" in str(t.get("url") or "").lower()
-                 or "settle%2fseller-login" in str(t.get("url") or "").lower()
-                 or ("settle" in str(t.get("url") or "").lower()
-                     and "seller-login" in str(t.get("url") or "").lower())]
-        if login:
-            pgs = [cdp_transport.CdpPage(port, t) for t in login]
-            for pg in reversed(pgs):                 # 新的在后 → 从后往前找"真的有授权界面"的
-                if _page_has_auth_ui(pg):
-                    return pg, "seller-login"
-            return pgs[-1], "seller-login"
-        for t in targets:
-            if "authentication" in str(t.get("url") or "").lower():
-                return cdp_transport.CdpPage(port, t), "authentication"
-        return None, None
-
-    # 兜底：拿不到 `/json/list` 时退回逐页读（`.url` 已带 3 秒预算，不会卡 60 秒）
-    cands = []
-    for ctx in b.contexts:
-        for pg in ctx.pages:
-            u = (pg.url or "").lower()
-            if "settle/seller-login" in u or "settle%2fseller-login" in u or ("settle" in u and "seller-login" in u):
-                cands.append(pg)
-    if cands:
-        for pg in reversed(cands):
+        candidates = [(cdp_transport.CdpPage(port, t), kind) for t in targets
+                      if (kind := _auth_kind(t.get("url"), domain)) in ("seller-login", "authentication")]
+    else:
+        candidates = [(pg, _auth_kind(pg.url, domain)) for ctx in b.contexts for pg in ctx.pages]
+    pending = None
+    for pg, kind in reversed(candidates):
+        if kind == "seller-login":
             if _page_has_auth_ui(pg):
-                return pg, "seller-login"
-        return cands[-1], "seller-login"
-    for ctx in b.contexts:
-        for pg in ctx.pages:
-            if "authentication" in (pg.url or "").lower():
-                return pg, "authentication"
-    return None, None
+                return pg, kind
+            if pending is None:
+                pending = pg
+    # 空白旧授权页不能挡住当前域的区域选择页。
+    for pg, kind in candidates:
+        if kind == "authentication":
+            return pg, kind
+    return (pending, "seller-login") if pending is not None else (None, None)
+
 
 
 def _go_home_and_click_region(b, pg) -> bool:
@@ -1426,6 +1443,10 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
     #   卡死页上读一次 `.url` 要 60 秒（实测），下面的探针与枚举会被拖到超时，
     #   表现得就像"登录态怎么都获取不到"。这里只导航修复、不关页。
     _heal_hung_before_auth(port)
+    def verify_landing():
+        state, _ = probe_login_state(port, domain=domain, log=_say, shop=shop, keep_on_lost=False)
+        return state == LOGIN_OK
+
     b = cdp_transport.connect(port)
     try:
         # 前置：若窗口已在**目标域**的商家中心可用页（登录态有效），无需授权。
@@ -1450,8 +1471,11 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
         #       [FAIL] 订单列表页未就绪：页面停在授权页     ← 真去干活时被重定向
         #   ⇒ 判据改成 **`probe_login_state()`：真开一页请求一次，看它落到哪**。
         #     落商家中心页 = 真已登录；被重定向到 auth/login = 真失效（继续走授权）；
-        #     探不透（UNKNOWN）= 保守按已登录处理（不乱触发授权，避免 TEMU 风控）。
+        #     探不透（UNKNOWN）= 重探后仍不确定就停止（不乱触发授权，避免 TEMU 风控）。
         _st, _landed = probe_login_state(port, domain=domain, log=_say, shop=shop)
+        if _st == LOGIN_UNKNOWN:
+            time.sleep(1)
+            _st, _landed = probe_login_state(port, domain=domain, log=_say, shop=shop, timeout_s=32.0)
         if _st == LOGIN_LOST:
             _say("[%s] 登录态已失效（旧页只是残影）→ 继续走授权" % shop)
             log_record(shop, "auth_stale", "窗口旧页仍在但登录态已失效：%s" % (_landed or "")[:90])
@@ -1491,21 +1515,21 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
                 _say("[%s] 自动登录未落到商家中心页 → 立刻走原有授权流程" % shop)
                 log_record(shop, "auth_autologin", "自动登录未成功，回退授权流程", "warn")
                 b = cdp_transport.connect(port)
-        elif _st == LOGIN_OK or (
-                _entered_seller_page_via_cdp(port, tries=1, gap=0, domain=domain)
-                and _wait_seller_cookies(port, domain=domain, deadline_s=2.0, log=_say, shop=shop)):
+        elif _st == LOGIN_UNKNOWN:
+            return "FAIL: 无法确认登录态，请重试"
+        elif _st == LOGIN_OK:
             _landed2 = _landed or _entered_seller_page_via_cdp(port, tries=1, gap=0, domain=domain)
             _say("[%s] 已在商家中心页（登录态有效），无需授权: %s" % (shop, (_landed2 or "")[:80]))
             log_record(shop, "auth_skip", "已在 TEMU 商家中心页无需授权")
             return "OK: 已登录，无需授权"
         # 引导导航：窗口无认证页（login 页/扩展 tab/首页）→ 去订单页触发登录校验
-        pg, kind = find_auth_page(b)
+        pg, kind = find_auth_page(b, domain)
         if pg is None:
             _say("[%s] 无认证/授权页，尝试去订单页触发登录校验..." % shop)
             try:
                 ctx = b.contexts[0] if b.contexts else b.new_context()
                 _navigate_to_orders(b, ctx, domain=domain)
-                pg, kind = find_auth_page(b)
+                pg, kind = find_auth_page(b, domain)
                 if pg is None:
                     # ★★ 2026-11-27：**先试自动登录页**（紫鸟已填账密、无验证码）。
                     #   用户口径：「这不需要真验证码和扫码，以后自己全自动跑」。
@@ -1523,15 +1547,9 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
                                 return "OK: 进入订单页"
                         _say("[%s] 自动登录已提交但还没落到商家中心页 → 继续走授权" % shop)
                         log_record(shop, "auth_autologin", "已自动提交，待复核", "warn")
-                    pg, kind = find_auth_page(b)
+                    pg, kind = find_auth_page(b, domain)
                 if pg is None:
                     # 去订单页后仍无认证页且未落到商家中心页 → 可能登录态有效直接进页，重探
-                    for ctx2 in b.contexts:
-                        for pp in ctx2.pages:
-                            if _page_is_seller(pp, domain=domain):
-                                _say("[%s] 去订单页后已进入商家中心页，无需授权: %s" % (shop, pp.url[:80]))
-                                log_record(shop, "auth_skip", "去订单页后已登录")
-                                return "OK: 已登录，无需授权"
                     # ★ 2026-12-23 修（KLS 03:30 Auth-Keepalive 误报 rc=42）：
                     #   内存紧张（可用 <800MB）时 CDP 视图可能读不到店铺页，
                     #   `find_auth_page` 和 `_page_is_seller` 都落空，但探针
@@ -1571,7 +1589,7 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
                 _say("[%s] attempt%d 复查登录态有效: %s" % (shop, attempt, (_u0 or "")[:80]))
                 log_record(shop, "auth", "进入 TEMU 商家中心页: %s" % (_u0 or "")[:80])
                 return "OK: 进入订单页"
-            pg, kind = find_auth_page(b)
+            pg, kind = find_auth_page(b, domain)
             if pg is None:
                 # ★ 2026-11-19：上一轮常常把临时授权页**用完就关了**（跳转/关闭），
                 #   于是 attempt2 直接「未找到认证/授权页」结束 —— 明明还有一次机会。
@@ -1582,7 +1600,7 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
                     _navigate_to_orders(b, ctx, domain=domain)
                     time.sleep(3)
                     b = cdp_transport.connect(port)
-                    pg, kind = find_auth_page(b)
+                    pg, kind = find_auth_page(b, domain)
                 except Exception as _ne:                      # noqa: BLE001
                     _say("[%s] 重新引导异常: %s" % (shop, str(_ne)[:80]))
                 if pg is None:
@@ -1620,7 +1638,7 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
                         _go_home_and_click_region(b, pg)            # 主页 → 点区域「商家中心」
                         pg.wait_for_timeout(3000)
                         b = cdp_transport.connect(port)
-                        pg, kind = find_auth_page(b)
+                        pg, kind = find_auth_page(b, domain)
                     except Exception as _ge:                        # noqa: BLE001
                         _say("[%s] 回主页重走异常: %s" % (shop, str(_ge)[:80]))
                     if pg is None:
@@ -1634,16 +1652,18 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
                     _say("[%s] 点到 goto 失败" % shop)
                     log_record(shop, "goto", "点商家中心 goto 失败", "fail")
                     return "FAIL: 点商家中心 goto 失败"
-                pg.wait_for_timeout(3000)
-                # 跳转后可能出现 target 关闭或新 tab；重探（cdp_transport 每次新建连接）
+                # 原页可能已关闭，轮询新标签上的授权界面，勿在区域页提交。
                 b = cdp_transport.connect(port)
-                pg, kind = find_auth_page(b)
-                if pg is None:
-                    _say("[%s] goto 后无授权页，可能已直接跳订单页？待重探" % shop)
+                for _ in range(12):
+                    time.sleep(1)
+                    pg, kind = find_auth_page(b, domain)
+                    if kind == "seller-login" and _page_has_auth_ui(pg):
+                        break
                 else:
-                    _say("[%s] goto 后 page=%s kind=%s url=%s" % (shop, pg.url[:60], kind, pg.url[:90]))
+                    _say("[%s] 未出现授权确认框，重新检查登录态" % shop)
+                    continue
 
-            if pg is None:
+            if pg is None or kind != "seller-login":
                 continue
             # 等待紫鸟自动填账密完成（认证页/登录页勿抢点）——授权确认框出现前多等
             pg.wait_for_timeout(2500)
@@ -1682,19 +1702,19 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
             if landed:
                 # ★★ 2026-11-27 补：返回 SUCCESS 前必须回读目标域 cookie 指纹，
                 #   确认 `seller_temp` + `mallid` 已经写盘（防止只看 URL 落地就放行，下游立刻 LOGIN_LOST）。
-                if _wait_seller_cookies(port, domain=domain, deadline_s=12.0, log=_say, shop=shop):
+                if _wait_seller_cookies(port, domain=domain, deadline_s=12.0, log=_say, shop=shop) and verify_landing():
                     _say("[%s] SUCCESS 进入商家中心页（cookie 已落地）: %s" % (shop, landed[:80]))
                     log_record(shop, "auth", "进入 TEMU 商家中心页: %s" % landed[:80])
                     return "OK: 进入订单页"
-                _say("[%s] ⚠ 页面已进入商家中心但 %s 域 cookie 未落地 → 继续复查/重试" % (shop, domain))
-                log_record(shop, "auth", "页面落地但目标域 cookie 缺失", "warn")
+                _say("[%s] ⚠ 页面已进入商家中心但 %s 域 cookie 或新页复核未通过 → 继续复查/重试" % (shop, domain))
+                log_record(shop, "auth", "页面落地但 cookie 或新页复核未通过", "warn")
                 continue
             _say("[%s] 尚未进入商家中心页（可能需人工/验证码）" % shop)
             log_record(shop, "auth", "未进入 TEMU 商家中心页", "warn")
         # ★ 两次尝试都没「看到」成功 → 返回前**再做一次耐心复查**：
         #   跳转可能刚好在最后一次等待之后才落地；草率判 FAIL 会把成功说成失败（同上）。
         landed = _wait_seller_page(port, deadline_s=20.0, log=_say, shop=shop, domain=domain)
-        if landed and _wait_seller_cookies(port, domain=domain, deadline_s=12.0, log=_say, shop=shop):
+        if landed and _wait_seller_cookies(port, domain=domain, deadline_s=12.0, log=_say, shop=shop) and verify_landing():
             _say("[%s] SUCCESS（收尾复查）进入商家中心页（cookie 已落地）: %s" % (shop, landed[:80]))
             log_record(shop, "auth", "收尾复查进入 TEMU 商家中心页: %s" % landed[:80])
             return "OK: 进入订单页"
@@ -1704,7 +1724,7 @@ def run_auth(port: int, shop: str, domain: str = "us") -> str:
         # ⚠ 先按 D4 用**原始 CDP** 复核窗口真实落地页：授权成功却被报 ERR/exit 42，
         #   会把人（和上游自动化）误导成"登录失败"（2026-09-15 实测踩到）。
         landed = _entered_seller_page_via_cdp(port, domain=domain)
-        if landed and _wait_seller_cookies(port, domain=domain, deadline_s=12.0, log=_say, shop=shop):
+        if landed and _wait_seller_cookies(port, domain=domain, deadline_s=12.0, log=_say, shop=shop) and verify_landing():
             _say("[%s] 跳转期异常但已进入商家中心页（D4 + cookie 复核通过）: %s" % (shop, landed[:80]))
             log_record(shop, "auth", "跳转期异常后复核进入 TEMU 商家中心页: %s" % landed[:80])
             return "OK: 进入订单页（跳转期 TargetClosedError，已按 D4 复核）"

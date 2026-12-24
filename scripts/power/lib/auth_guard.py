@@ -218,17 +218,23 @@ def guard_store(store: str, log=print, timeout: float = 300.0,
 
     # ⚠ 先做**真请求探针**，别只看窗口里有没有订单页（那是残影）。
     #   已登录就直接返回，不触发任何 UI 操作（避免不必要的风控暴露）。
-    try:
-        state, landed = auth_temu_driver.probe_login_state(port, domain=domain, log=log, shop=store)
-    except Exception as e:                        # noqa: BLE001
-        state, landed = auth_temu_driver.LOGIN_UNKNOWN, ""
-        log("[授权兜底] 探针异常（%s）→ 保守按已登录处理" % str(e)[:80])
+    for budget in (14.0, 32.0):
+        try:
+            state, landed = auth_temu_driver.probe_login_state(port, domain=domain,
+                                                               log=log, shop=store, timeout_s=budget)
+        except Exception as e:
+            state, landed = auth_temu_driver.LOGIN_UNKNOWN, ""
+            log("[授权兜底] 探针异常（%s）" % str(e)[:80])
+        if state != auth_temu_driver.LOGIN_UNKNOWN:
+            break
+        if budget == 14.0:
+            log("[授权兜底] %s 首次探测未定，延长等待重试一次" % store)
 
     if state == auth_temu_driver.LOGIN_OK:
         log("[授权兜底] ✅ %s 登录态有效，无需授权（%s）" % (store, landed[:90]))
         return {"ran": True, "ok": True, "skipped": True, "reason": "already", "out": landed}
     if state == auth_temu_driver.LOGIN_UNKNOWN:
-        log("[授权兜底] %s 探针未定论 → 保守按已登录处理，不乱触发授权" % store)
+        log("[授权兜底] %s 无法确认登录态，跳过自动授权" % store)
         return {"ran": False, "ok": False, "skipped": True, "reason": "unknown", "out": landed}
 
     # LOGIN_LOST：真的要补授权

@@ -247,3 +247,81 @@ def test_auto_login_switches_off_qr_tab():
     assert "JS_PICK_TAB" in src
 
 
+
+
+def test_interrupted_seller_stay_is_unknown(monkeypatch):
+    for urls in ([US_ORDERS, None, US_ORDERS], [US_ORDERS, "about:blank"], ["about:blank", US_ORDERS]):
+        _patch(monkeypatch, _FakeCdp(urls))
+        monkeypatch.setattr(atd, "_probe_cookie_names", lambda *a, **kw: None)
+        clock = [0]
+        monkeypatch.setattr(atd.time, "time", lambda: clock[0])
+        monkeypatch.setattr(atd.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(atd.time, "sleep", lambda n: clock.__setitem__(0, clock[0]+n))
+        assert atd.probe_login_state(1, gap=1, timeout_s=3, settle_s=2)[0] == atd.LOGIN_UNKNOWN
+
+
+def test_auth_target_ignores_redirects_and_other_domain():
+    assert atd._auth_kind(US_AUTH, "us") == "authentication"
+    assert atd._auth_kind(US_AUTH, "cc") is None
+    assert atd._auth_kind("https://example.org/login?redirect=" + SELLER_LOGIN) is None
+    assert atd._auth_kind(SELLER_LOGIN) == "seller-login"
+
+
+def test_empty_login_does_not_hide_region(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(atd, "_pages_via_cdp", lambda port: [{"url": SELLER_LOGIN}, {"url": US_AUTH}])
+    monkeypatch.setattr(atd.cdp_transport, "CdpPage", lambda port, t: t["url"])
+    monkeypatch.setattr(atd, "_page_has_auth_ui", lambda pg: False)
+    assert atd.find_auth_page(SimpleNamespace(port=1), "us") == (US_AUTH, "authentication")
+
+
+def test_expired_session_waits_for_delayed_confirmation(monkeypatch):
+    from unittest.mock import Mock
+    cdp = Mock()
+    cdp.snapshot_tabs.return_value = (set(), {})
+    cdp.close_new_seller_pages.return_value = []
+    monkeypatch.setattr(atd, "cdp_transport", cdp)
+    monkeypatch.setattr(atd.time, "sleep", lambda n: None)
+    region = (Mock(url=US_AUTH), "authentication")
+    login = (Mock(url=SELLER_LOGIN), "seller-login")
+    find = Mock(side_effect=[region, region, region, (None, None), login])
+    monkeypatch.setattr(atd, "find_auth_page", find)
+    probe = Mock(side_effect=[(atd.LOGIN_LOST, US_AUTH)] * 2 + [(atd.LOGIN_OK, US_ORDERS)])
+    monkeypatch.setattr(atd, "probe_login_state", probe)
+    for name, value in dict(_heal_hung_before_auth=0, _auto_login_fresh_page=False,
+                            _click_region_goto=True, _page_has_auth_ui=True, log_record=None,
+                            _sync_input_state=0, _check_auth_checkbox=True, _click_auth_confirm=True,
+                            _wait_seller_page=US_ORDERS, _wait_seller_cookies=True).items():
+        monkeypatch.setattr(atd, name, Mock(return_value=value))
+    assert atd.run_auth(1, "test").startswith("OK")
+    atd._click_auth_confirm.assert_called_once_with(login[0])
+    assert probe.call_count == 3
+
+
+def test_slow_landing_gets_full_observation(monkeypatch):
+    fake = _FakeCdp([None] * 6 + [US_ORDERS])
+    _patch(monkeypatch, fake)
+    monkeypatch.setattr(atd, "_probe_cookie_names", lambda *a, **kw: None)
+    clock = [0]
+    monkeypatch.setattr(atd.time, "time", lambda: clock[0])
+    monkeypatch.setattr(atd.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(atd.time, "sleep", lambda n: clock.__setitem__(0, clock[0]+n))
+    assert atd.probe_login_state(1)[0] == atd.LOGIN_OK
+    assert clock[0] == 22
+
+
+def test_guard_retries_unknown_then_authorizes_expired_domain(monkeypatch):
+    import auth_guard as guard
+    import sys
+    from unittest.mock import Mock
+    monkeypatch.setitem(sys.modules, "ziniao_store", Mock(probe_port_by_window=lambda win: 1))
+    monkeypatch.setitem(sys.modules, "login_state", Mock(fingerprint=lambda *a, **kw: {}))
+    monkeypatch.setitem(sys.modules, "auth_temu_driver", atd)
+    monkeypatch.setattr(guard, "heal_own_hung_pages", lambda port, **kw: port)
+    probe = Mock(side_effect=[(atd.LOGIN_UNKNOWN, ""), (atd.LOGIN_LOST, "")])
+    monkeypatch.setattr(atd, "probe_login_state", probe)
+    auth = Mock(return_value={"ok": True})
+    monkeypatch.setattr(guard, "ensure_auth", auth)
+    assert guard.guard_store("BEL", domain="cc", window="test")["ok"]
+    assert probe.call_count == 2
+    assert auth.call_args.kwargs["extra_args"] == ["--domain", "cc"]
