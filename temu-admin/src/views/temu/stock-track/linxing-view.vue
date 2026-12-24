@@ -1543,7 +1543,12 @@ v-if="row.code && !asRow(row)._isSummary" type="primary" :underline="false" targ
     const rr = r as T & RowLink & { code?: string; transit?: number };
     rr._lxSku = lxSku(rr) || rowKeyword(rr);
     rr._pwHref = pwSearchUrl(rowKeyword(rr));
-    rr._shipHref = rr.code && (rr.transit || 0) > 0 ? "#" + shipmentUrl(rr) : "";
+    // ⚠ 2026-12-24 用户反馈：全在帕沃尔在途的行点了数字不跳转。
+    //   原来只看领星 transit>0；合并行（如 2038-4SetB-XL）领星 transit=0、
+    //   帕沃尔 _pwT=847，_shipHref 为空 ⇒ 不渲染 <el-link>，变成灰字不可点。
+    //   现在「恒信在途 或 帕沃尔在途 任一 > 0」都生成链接（头程跟踪里两类单号都有）。
+    const anyTransit = (Number(rr.transit) || 0) + (Number((rr as { _pwT?: number })._pwT) || 0);
+    rr._shipHref = rr.code && anyTransit > 0 ? "#" + shipmentUrl(rr) : "";
     return rr;
   }
 
