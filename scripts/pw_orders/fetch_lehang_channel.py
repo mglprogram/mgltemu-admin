@@ -30,7 +30,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass  # pytest capsys 等替换过的 stdout 可能没有 reconfigure
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "out" / "lehang" / "channel_map.json"
@@ -194,6 +197,29 @@ def read_service(c: CDP, no: str) -> str:
     """ % no)
 
 
+def _existing_count() -> int:
+    """现有 channel_map.json 的条数（降级提示里告诉人沿用了多少条）。"""
+    try:
+        return len(json.loads(OUT.read_text(encoding="utf-8")))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _degrade(why: str) -> int:
+    """CDP / 登录不可用时的降级出口：不抛异常、不打印 traceback、不覆盖现有渠道表。
+
+    ★ 2026-12-24 用户要求：这个脚本在 12:05 入口里是**非致命**步骤
+      （fetch_shipment_track 读不到新渠道表会回落到金山发货申请表）。
+      以前 CDP 9333 连不上就整段 traceback + rc=1，日志里一大片红字，
+      容易被当成货件跟踪真故障。现在只打一行 [skip] 并返回 0，
+      沿用现有 channel_map.json。
+    """
+    print(f"  [skip] 乐航渠道刷新跳过：{why}")
+    print(f"  → 沿用现有 {OUT.name}（{_existing_count()} 条）；"
+          "缺渠道的票由发货申请表兜底")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="乐航运单服务/渠道抓取")
     ap.add_argument("--lh", default="", help="单个 LH 运单号")
@@ -223,15 +249,23 @@ def main() -> int:
         return 2
     print(f"目标 {len(targets)} 个运单")
 
-    token = login_token()
+    try:
+        token = login_token()
+    except Exception as e:  # noqa: BLE001
+        return _degrade(f"登录接口不可用（{type(e).__name__}: {str(e)[:90]}）")
     print(f"token {token[:8]}…")
 
     # 复用现成 headless chrome：新开一个标签，真实登录后进运单页
+    # ★ 2026-12-24：CDP 9333 连不上（Chrome 没起 / 端口没开）不再抛 traceback，
+    #   只降级沿用现有 channel_map.json 并 rc=0。
     cdp = CDP(9333)
-    tid = cdp.new_tab(BASE + "/tms/wos/login")
-    c = cdp.attach(tid)
-    c.call("Runtime.enable")
-    ensure_login(c, token)
+    try:
+        tid = cdp.new_tab(BASE + "/tms/wos/login")
+        c = cdp.attach(tid)
+        c.call("Runtime.enable")
+        ensure_login(c, token)
+    except Exception as e:  # noqa: BLE001
+        return _degrade(f"CDP 9333 不可用（{type(e).__name__}: {str(e)[:90]}）")
     if c.js("location.pathname.includes('/login')"):
         print("  ! 还在登录页，后续很可能读不到数据")
     else:
