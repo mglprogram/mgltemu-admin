@@ -415,6 +415,51 @@ def _memory_alert() -> str:
     return "\n".join(lines)
 
 
+def maybe_trim_memory(st: dict, cfg: dict) -> None:
+    r"""看门狗发现可用内存紧张时，顺手触发一次内存清理（不推送、不阻断）。
+
+    2026-12-24 用户令：「设定看门狗任务没多长时间执行内存清理的任务」。
+    背景：今早 06:23 Windows 报虚拟内存不足（2004 事件），两个 ziniaobrowser
+    各占 2.3 GB，三店窗口随后全部消失 ⇒ 早上一批 TEMU 任务被迫补跑。
+    现有 TEMU-Memory-Guard 每 60 分钟跑一次，但 OOM 发生在两次之间。
+
+    这里在每 30 分钟的看门狗里加一道按需触发：内存低于阈值就跑
+    `D:\AI-workplace\DSH\scripts\run_memory_trim.cmd`（只清孤儿无头 chrome +
+    EmptyWorkingSet，绝不杀紫鸟/DSH/用户程序）。冷却默认 30 分钟，
+    与每小时的 Memory-Guard 不叠跑。
+    """
+    if not cfg.get("memory_trim_on_tight", True):
+        return
+    try:
+        import auto_repair as _AR  # noqa: PLC0415
+        if not _AR.mem_is_tight():
+            return
+    except Exception:  # noqa: BLE001
+        return                     # 读不到内存就不动，交给每小时的 Memory-Guard
+    cooldown = int(cfg.get("memory_trim_cooldown_minutes", 30))
+    last = st.get("memory_trim_at")
+    if last:
+        try:
+            elapsed = (datetime.now() - datetime.fromisoformat(last)).total_seconds()
+            if elapsed < cooldown * 60:
+                return
+        except Exception:  # noqa: BLE001
+            pass
+    cmd = r"D:\AI-workplace\DSH\scripts\run_memory_trim.cmd"
+    if not os.path.isfile(cmd):
+        return
+    try:
+        subprocess.Popen(["cmd", "/c", cmd],
+                         creationflags=0x08000000,   # CREATE_NO_WINDOW
+                         stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL,
+                         stdin=subprocess.DEVNULL)
+        st["memory_trim_at"] = datetime.now().isoformat(timespec="seconds")
+        print("[watch] 内存紧张 → 已触发一次内存清理（冷却 %d 分钟）" % cooldown)
+    except Exception as e:  # noqa: BLE001
+        print("[watch] 触发内存清理跳过：%s" % str(e)[:120])
+
+
 def send_meow(alerts: list, stamp: str) -> None:
     """把同一批告警推到手机（MeoW）。
 
@@ -809,6 +854,10 @@ def main() -> int:
                         body.append(fix)
                     alerts.append("\n".join(body))
 
+    save_state(st)
+
+    # ---- 看门狗按需触发内存清理（2026-12-24 用户令）----
+    maybe_trim_memory(st, cfg)
     save_state(st)
 
     # ---- 兜底：清扫无人认领的无头 chrome（2026-11-26 用户令「用完即关」）----
