@@ -914,6 +914,15 @@ def apply_rules(panel: dict, store: str, rules_path: Path = None) -> dict:
                     best, who = v, src_name
             if best > own_v:
                 bump(kt, size, best, "替发 %s→%s" % (who, br.get("target")))
+            elif best <= 0 and own_v <= 0 and (kt[0], kt[1], size) not in panel:
+                # 用户 2026-12-25：已指向的衍生款（母款对应码无货）也要纳入管理。
+                # 母款=0 时 apply_rules 原来不生成记录 → own=None → V3.4 blocked（不写库）。
+                # 这里补一条 own=0 的记录：让 V3.4 按 stockout 正常管理（无货清零），
+                # 不再长期 blocked。仅对「已有 borrow 指向」的衍生款、母款确实为 0 时生效。
+                rec = dict(lxAvail=0.0, lxTotal=0.0, transit=0.0, daily=0.0, daily3=None,
+                           daily14=None, pw3=0.0, pwk=0.0, pwTransit=0.0, total=0.0,
+                           transitAll=0.0, days=None, src="rule")
+                panel[(kt[0], kt[1], size)] = rec
 
     # ③ 求和（用户 2026-12-11）：目标款某尺码可得 = 各来源同尺码库存 **相加**
     #    写法：{"target": "207310-3BHC", "sources": ["207310-1B","207310-1H","207310-1C"]}
@@ -953,6 +962,14 @@ def apply_rules(panel: dict, store: str, rules_path: Path = None) -> dict:
             if derived > 0:
                 desc = "拆解 " + "+".join("%s×%g" % (c.get("style"), float(c.get("qty") or 1)) for c in comps)
                 bump(kt, size, derived, desc)
+            elif (kt[0], kt[1], size) not in panel:
+                # 用户 2026-12-25：已指向的衍生款（组件对应码无货）也要纳入管理。
+                # 组件=0 时原来不生成记录 → own=None → blocked；这里补 own=0 记录，
+                # 让 V3.4 按 stockout 正常管理（无货清零），不再长期 blocked。
+                rec = dict(lxAvail=0.0, lxTotal=0.0, transit=0.0, daily=0.0, daily3=None,
+                           daily14=None, pw3=0.0, pwk=0.0, pwTransit=0.0, total=0.0,
+                           transitAll=0.0, days=None, src="rule")
+                panel[(kt[0], kt[1], size)] = rec
 
     if touched:
         print("[rules] %s 替代/拆解：补出 %d 个「款-尺码」的可用库存" % (store.upper(), len(touched)))
