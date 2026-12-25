@@ -155,6 +155,25 @@
           <div v-if="f.hint" class="pr-field__hint">{{ f.hint }}</div>
         </div>
       </div>
+
+      <div class="pr-floor-preview" data-testid="auto-profit-floor">
+        <div class="pr-floor-preview__main">
+          <div class="pr-floor-preview__label">
+            <el-icon><Coin /></el-icon>
+            <span>自动换算的利润底线：最低 SHEIN 到手（RMB）</span>
+          </div>
+          <div class="pr-floor-preview__calc">
+            （单件成本 K × 件数 L + 头程费用 P）× 最低可接受回报率
+            <template v-if="Number.isFinite(totalCostRmbPreview)">
+              ＝ {{ rmb(totalCostRmbPreview) }} × {{ roiPct(minRoiPercent) }}
+            </template>
+          </div>
+        </div>
+        <strong class="pr-floor-preview__value">{{ rmb(profitFloorPreview) }}</strong>
+        <el-tag :type="minRoiPercent > 0 ? 'warning' : 'info'" size="small" effect="plain" round>
+          {{ minRoiPercent > 0 ? "低于此金额会预警" : "0＝不设底线" }}
+        </el-tag>
+      </div>
     </el-card>
 
     <!-- 输入校验 -->
@@ -298,14 +317,14 @@
                 <b>{{ percent(a.supplyPriceDropRate) }}</b>
               </div>
               <div>
-                <span>SHEIN 到手（利润口径）</span>
+                <span>SHEIN 到手（对照利润底线）</span>
                 <b>{{ rmb(a.sheinTakeHomeRmb) }}</b>
                 <el-tag
                   :type="a.meetsProfitFloor ? 'success' : 'danger'"
                   size="small"
                   effect="plain"
                 >
-                  {{ a.meetsProfitFloor ? "利润底线通过" : "低于利润底线" }}
+                  {{ a.meetsProfitFloor ? "达到最低标准" : "低于利润底线" }}
                 </el-tag>
               </div>
             </div>
@@ -406,7 +425,7 @@
                   size="small"
                   effect="plain"
                 >
-                  {{ b.meetsProfitFloor ? "利润底线通过" : "低于利润底线" }}
+                  {{ b.meetsProfitFloor ? "达到最低标准" : "低于利润底线" }}
                 </el-tag>
               </div>
             </div>
@@ -670,6 +689,19 @@
             </el-tag>
           </span>
           <span>
+            最低可接受回报率
+            <b>{{ roiPct(result.minAcceptableRoiPercent) }}</b>
+            → 自动换算利润底线
+            <b>{{ rmb(result.profitFloorRmb) }}</b>
+            <el-tag
+              :type="result.profitFloorMet ? 'success' : 'danger'"
+              size="small"
+              effect="plain"
+            >
+              {{ result.profitFloorMet ? "符合底线" : "低于底线" }}
+            </el-tag>
+          </span>
+          <span>
             原 SHEIN 到手
             <b>{{ rmb(original.sheinTakeHomeRmb) }}</b>
           </span>
@@ -728,10 +760,10 @@ const activityFields: FieldConfig[] = [
     hint: "可填0或2.99；低价单有运费补贴时填0",
   },
   {
-    key: "profitFloorRmb",
-    label: "利润底线：最低 SHEIN 到手",
-    unit: "RMB",
-    hint: "只做预警：低于此金额标红；0＝不设底线",
+    key: "minAcceptableRoiPercent",
+    label: "最低可接受回报率",
+    unit: "%",
+    hint: "自动换算最低到手；0＝不设底线",
   },
 ];
 
@@ -817,6 +849,34 @@ const targetRoiPercent = computed(() => {
   const n = toCalcInput().targetRoiPercent;
   return typeof n === "number" && Number.isFinite(n) ? n : NaN;
 });
+const minRoiPercent = computed(() => {
+  const n = toCalcInput().minAcceptableRoiPercent;
+  return typeof n === "number" && Number.isFinite(n) ? n : NaN;
+});
+const totalCostRmbPreview = computed(() => {
+  const input = toCalcInput();
+  const k = input.unitCostRmb;
+  const l = input.quantity;
+  const p = input.firstLegCostRmb;
+  if (
+    typeof k === "number" &&
+    Number.isFinite(k) &&
+    typeof l === "number" &&
+    Number.isFinite(l) &&
+    typeof p === "number" &&
+    Number.isFinite(p)
+  ) {
+    return k * l + p;
+  }
+  return Number.NaN;
+});
+const profitFloorPreview = computed(() => {
+  const total = totalCostRmbPreview.value;
+  const minRoi = minRoiPercent.value;
+  return Number.isFinite(total) && Number.isFinite(minRoi) && minRoi >= 0
+    ? (total * minRoi) / 100
+    : Number.NaN;
+});
 
 /** 金额统一两位小数（USD）。 */
 function money(value: number): string {
@@ -895,6 +955,15 @@ const comparisonRows = computed(() => {
         takeHomeDiff >= 0
           ? `方案A 比 B 高 ${rmb(Math.abs(takeHomeDiff))}`
           : `方案B 比 A 高 ${rmb(Math.abs(takeHomeDiff))}`,
+    },
+    {
+      dimension: "最低回报率 / 利润底线（自动换算）",
+      a: `${roiPct(r.minAcceptableRoiPercent)} → ${rmb(r.profitFloorRmb)}（${sa.meetsProfitFloor ? "通过" : "低于底线"}）`,
+      b: `${roiPct(r.minAcceptableRoiPercent)} → ${rmb(r.profitFloorRmb)}（${sb.meetsProfitFloor ? "通过" : "低于底线"}）`,
+      diff:
+        r.minAcceptableRoiPercent <= 0
+          ? "未设最低回报率（0＝不设底线）"
+          : `方案A ${sa.targetRoiPercent - r.minAcceptableRoiPercent >= 0 ? "高" : "低"}于最低 ${Math.abs(sa.targetRoiPercent - r.minAcceptableRoiPercent).toFixed(2)} 个百分点；方案B ${sb.targetRoiPercent - r.minAcceptableRoiPercent >= 0 ? "高" : "低"}于最低 ${Math.abs(sb.targetRoiPercent - r.minAcceptableRoiPercent).toFixed(2)} 个百分点`,
     },
     {
       dimension: "目标前端价核对",
@@ -1174,6 +1243,46 @@ const comparisonRows = computed(() => {
   font-size: 11px;
   font-weight: 400;
   color: var(--el-text-color-placeholder);
+}
+
+.pr-floor-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 10px 12px;
+  margin-top: 14px;
+  background: var(--el-color-warning-light-9);
+  border: 1px dashed var(--el-color-warning-light-5);
+  border-radius: 8px;
+
+  &__main {
+    flex: 1 1 320px;
+    min-width: 0;
+  }
+
+  &__label {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--el-color-warning);
+  }
+
+  &__calc {
+    margin-top: 2px;
+    font-size: 11px;
+    line-height: 1.55;
+    color: var(--el-text-color-secondary);
+  }
+
+  &__value {
+    font-size: 21px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--el-color-warning);
+  }
 }
 
 .pr-issues {

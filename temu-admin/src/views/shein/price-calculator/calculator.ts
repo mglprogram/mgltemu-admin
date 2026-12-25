@@ -34,7 +34,7 @@ export type NumericInputKey =
   | "exchangeRate"
   | "sheinFixedCostUsd"
   | "fixedDeductionUsd"
-  | "profitFloorRmb";
+  | "minAcceptableRoiPercent";
 
 export type NumericInput = number | null | undefined;
 
@@ -55,7 +55,8 @@ export interface CalculatorInput {
   exchangeRate: NumericInput;
   sheinFixedCostUsd: NumericInput;
   fixedDeductionUsd: NumericInput;
-  profitFloorRmb: NumericInput;
+  /** 最低可接受回报率（百分数，如 30 表示 30%；0＝不设底线）。 */
+  minAcceptableRoiPercent: NumericInput;
 }
 
 export interface ValidationIssue {
@@ -101,6 +102,10 @@ export interface CalculatorResult {
   costBaseUsd: number;
   fixedPartUsd: number;
   targetTakeHomeRmb: number;
+  /** 最低可接受回报率（百分数值）。 */
+  minAcceptableRoiPercent: number;
+  /** 由最低回报率自动换算出的最低SHEIN到手金额（RMB）：（K×L+P）×最低回报率。 */
+  profitFloorRmb: number;
   /** 达到目标前端价（按同比例假设）所需 SHEIN 供货价。 */
   requiredSupplyPrice: number;
   /** 达到目标前端价允许的最高回报率（小数，页面展示为百分比）。 */
@@ -146,7 +151,7 @@ export const REFERENCE_INPUT: CalculatorInput = {
   exchangeRate: 6.6,
   sheinFixedCostUsd: 14.38,
   fixedDeductionUsd: 2.99,
-  profitFloorRmb: 0,
+  minAcceptableRoiPercent: 0,
 };
 
 const EPS = 1e-9;
@@ -183,7 +188,7 @@ const FIELD_RULES: Array<{
   { key: "sheinFixedCostUsd", label: "SHEIN 固定成本 Z", positive: true },
   // 固定扣减允许为 0：SHEIN 供货价低于 $29.99 时平台有 $2.99 运费补贴，公式末尾不再扣 2.99。
   { key: "fixedDeductionUsd", label: "固定扣减", nonNegative: true },
-  { key: "profitFloorRmb", label: "利润底线", nonNegative: true },
+  { key: "minAcceptableRoiPercent", label: "最低可接受回报率", nonNegative: true },
 ];
 
 function validate(input: CalculatorInput): ValidationIssue[] {
@@ -283,10 +288,19 @@ function validate(input: CalculatorInput): ValidationIssue[] {
   }
 
   // 回报率单独校验：明确区分超过100%与负数。
-  for (const key of ["originalRoiPercent", "targetRoiPercent"] as const) {
+  for (const key of [
+    "originalRoiPercent",
+    "targetRoiPercent",
+    "minAcceptableRoiPercent",
+  ] as const) {
     const v = input[key];
     if (!isFiniteNumber(v) || seenEmpty.has(key)) continue;
-    const label = key === "originalRoiPercent" ? "原回报率" : "目标回报率";
+    const label =
+      key === "originalRoiPercent"
+        ? "原回报率"
+        : key === "targetRoiPercent"
+          ? "目标回报率"
+          : "最低可接受回报率";
     if (v > 100) {
       issues.push({
         level: "error",
@@ -319,7 +333,7 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
     "exchangeRate",
     "sheinFixedCostUsd",
     "fixedDeductionUsd",
-    "profitFloorRmb",
+    "minAcceptableRoiPercent",
   ];
   if (blocking.length || required.some((key) => !isFiniteNumber(input[key]))) {
     return { result: null, issues, valid: false };
@@ -348,12 +362,15 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
   const h = input.exchangeRate as number;
   const z = input.sheinFixedCostUsd as number;
   const deduct = input.fixedDeductionUsd as number;
-  const floor = input.profitFloorRmb as number;
+  const minAcceptableRoiPercent = input.minAcceptableRoiPercent as number;
 
   const costBaseUsd = (k * l + p) / h;
   const fixedPartUsd = z - deduct;
   const s0 = costBaseUsd * roi0 + fixedPartUsd;
   const sB = costBaseUsd * roiTarget + fixedPartUsd;
+  // 页面不再直接收“最低SHEIN到手金额”，而是填最低可接受回报率后自动换算。
+  const profitFloorRmb = (k * l + p) * (minAcceptableRoiPercent / 100);
+  const floor = profitFloorRmb;
 
   if (!(s0 > 0)) {
     issues.push({
@@ -461,7 +478,7 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
       level: "error",
       code: "profit_floor_a",
       blocking: false,
-      message: `方案A的SHEIN到手 ¥${takeHomeA.toFixed(2)} 低于利润底线 ¥${floor.toFixed(2)}。`,
+      message: `方案A的SHEIN到手 ¥${takeHomeA.toFixed(2)} 低于利润底线 ¥${floor.toFixed(2)}（由最低可接受回报率 ${minAcceptableRoiPercent.toFixed(2)}% 自动换算）。`,
     });
   }
   if (!strategyB.meetsProfitFloor) {
@@ -469,7 +486,7 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
       level: "error",
       code: "profit_floor_b",
       blocking: false,
-      message: `方案B的目标SHEIN到手 ¥${takeHomeB.toFixed(2)} 低于利润底线 ¥${floor.toFixed(2)}。`,
+      message: `方案B的目标SHEIN到手 ¥${takeHomeB.toFixed(2)} 低于利润底线 ¥${floor.toFixed(2)}（由最低可接受回报率 ${minAcceptableRoiPercent.toFixed(2)}% 自动换算）。`,
     });
   }
 
@@ -498,6 +515,8 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
     costBaseUsd,
     fixedPartUsd,
     targetTakeHomeRmb: takeHomeB,
+    minAcceptableRoiPercent,
+    profitFloorRmb,
     requiredSupplyPrice,
     requiredRoi,
     requiredRoiFeasible,
