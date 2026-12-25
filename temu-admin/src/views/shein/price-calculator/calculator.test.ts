@@ -29,6 +29,9 @@ test("参考样例：两条策略均达标，方案A降申报价", () => {
   assert.equal(out.issues.length, 0);
   assert.ok(out.result);
   const r = out.result;
+  close(r.targetFrontPrice, 17.48, "目标前端价按竞品件均自动折算");
+  close(r.benchmarkPerPiecePrice, 4.37, "竞品每件前端价");
+  assert.equal(r.targetFrontSource, "auto_per_piece");
   close(r.costBaseUsd, 7.87727272727273, "成本基数");
   close(r.fixedPartUsd, 11.39, "固定部分");
   close(r.original.sheinSupplyPrice, 14.5409090909091, "原供货价");
@@ -87,6 +90,66 @@ test("旧样例：16.50→目标15.76 向零取到16.26", () => {
   );
   assert.equal(out.result?.strategyA.finalDeclaredPrice, 16.26);
   assert.ok((out.result?.strategyA.finalFrontPrice ?? 99) <= 15.76);
+});
+
+test("件均换算：本品3件对标竞品4件，目标前端价与降申报价都按件均折算", () => {
+  const out = calculate(
+    withInput({
+      originalDeclaredPrice: 16.5,
+      originalFrontPrice: 15.99,
+      targetFrontPrice: null,
+      quantity: 3,
+      benchmarkQuantity: 4,
+      benchmarkFrontPrice: 17.55,
+    })
+  );
+  assert.equal(out.valid, true);
+  assert.ok(out.result);
+  const r = out.result!;
+  assert.equal(r.targetFrontSource, "auto_per_piece");
+  close(r.benchmarkPerPiecePrice, 4.3875, "竞品17.55÷4=4.3875/件");
+  close(r.targetFrontPrice, 13.1625, "本品3件目标=4.3875×3");
+  close(r.strategyA.finalDeclaredPrice, 13.58, "按件均目标反推的申报价");
+});
+
+test("件均换算：本品5件对标竞品3件也能自动折算；人工覆盖优先", () => {
+  const auto = calculate(
+    withInput({
+      quantity: 5,
+      benchmarkQuantity: 3,
+      benchmarkFrontPrice: 18.6,
+      targetFrontPrice: null,
+    })
+  ).result!;
+  close(auto.benchmarkPerPiecePrice, 6.2);
+  close(auto.targetFrontPrice, 31, "6.2×5=31");
+  assert.equal(auto.targetFrontSource, "auto_per_piece");
+
+  const override = calculate(withInput({ targetFrontPrice: 19.5 })).result!;
+  assert.equal(override.targetFrontSource, "manual_override");
+  assert.equal(override.targetFrontPrice, 19.5);
+});
+
+test("件均参数校验：竞品件数、竞品前端价缺失或非法要明确提示", () => {
+  const missing = calculate(withInput({ benchmarkQuantity: null }));
+  assert.equal(missing.result, null);
+  assert.ok(missing.issues.some((x) => x.code === "empty_benchmarkQuantity"));
+
+  const missingFront = calculate(withInput({ benchmarkFrontPrice: null }));
+  assert.equal(missingFront.result, null);
+  assert.ok(missingFront.issues.some((x) => x.code === "empty_benchmarkFrontPrice"));
+
+  const badCount = calculate(withInput({ benchmarkQuantity: 2.5 }));
+  assert.equal(badCount.result, null);
+  assert.ok(badCount.issues.some((x) => x.code === "benchmarkQuantity_not_integer"));
+
+  const zeroFront = calculate(withInput({ benchmarkFrontPrice: 0 }));
+  assert.equal(zeroFront.result, null);
+  assert.ok(zeroFront.issues.some((x) => x.code === "zero_benchmarkFrontPrice"));
+
+  const zeroOverride = calculate(withInput({ targetFrontPrice: 0 }));
+  assert.equal(zeroOverride.result, null);
+  assert.ok(zeroOverride.issues.some((x) => x.code === "nonpositive_targetFrontPrice"));
 });
 
 test("ROUNDDOWN 取分不因浮点误差多进一分", () => {

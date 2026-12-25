@@ -61,13 +61,58 @@
         </div>
       </template>
 
-      <div class="pr-group-title">价格、件数与回报率</div>
-      <div class="pr-form-grid">
+      <div class="pr-group-title">件均对标（本品件数 vs 竞品件数）</div>
+      <div class="pr-form-grid pr-form-grid--four">
+        <div
+          v-for="f in benchmarkFields"
+          :key="f.key"
+          class="pr-field"
+          :class="{ 'is-invalid': errorFields.has(f.key) }"
+        >
+          <label class="pr-field__label" :for="`pr-${f.key}`">{{ f.label }}</label>
+          <el-input
+            :id="`pr-${f.key}`"
+            v-model="form[f.key]"
+            :placeholder="f.placeholder || '请输入'"
+            :data-field="f.key"
+            inputmode="decimal"
+            clearable
+          >
+            <template #suffix>
+              <span class="pr-unit">{{ f.unit }}</span>
+            </template>
+          </el-input>
+          <div v-if="f.hint" class="pr-field__hint">{{ f.hint }}</div>
+        </div>
+        <div class="pr-computed" data-testid="computed-target-front">
+          <div class="pr-computed__label">
+            <span>目标前端价</span>
+            <el-tag type="primary" size="small" effect="plain" round>自动·件均折算</el-tag>
+          </div>
+          <strong class="pr-computed__value">{{ money(targetFront) }}</strong>
+          <div class="pr-computed__formula">
+            <template
+              v-if="
+                Number(form.benchmarkQuantity) > 0 &&
+                Number(form.benchmarkFrontPrice) > 0 &&
+                Number(form.quantity) > 0
+              "
+            >
+              {{ money(Number(form.benchmarkFrontPrice)) }} ÷ {{ Number(form.benchmarkQuantity) }}件
+              × {{ Number(form.quantity) }}件
+            </template>
+            <template v-else>对标前端价 ÷ 对标件数 × 本品件数</template>
+          </div>
+        </div>
+      </div>
+
+      <div class="pr-group-title pr-group-title--second">价格与回报率</div>
+      <div class="pr-form-grid pr-form-grid--four">
         <div
           v-for="f in priceFields"
           :key="f.key"
           class="pr-field"
-          :class="{ 'is-invalid': errorFields.has(f.key), 'is-wide': f.wide }"
+          :class="{ 'is-invalid': errorFields.has(f.key) }"
         >
           <label class="pr-field__label" :for="`pr-${f.key}`">{{ f.label }}</label>
           <el-input
@@ -165,6 +210,10 @@
             <b>{{ money(result.original.frontPrice) }}</b>
           </div>
           <div>
+            <span>竞品件均</span>
+            <b>{{ money(result.benchmarkPerPiecePrice) }}/件</b>
+          </div>
+          <div>
             <span>原回报率</span>
             <b>{{ roiPct(result.original.roiPercent) }}</b>
           </div>
@@ -260,6 +309,16 @@
                 </el-tag>
               </div>
             </div>
+            <div class="pr-formula-box pr-formula-box--a" data-testid="formula-strategy-a">
+              <div class="pr-formula-box__title">
+                <el-icon><Tickets /></el-icon>
+                <span>降申报价公式</span>
+              </div>
+              <code>目标前端价 = 对标前端价 ÷ 对标件数 × 本品件数</code>
+              <code>建议申报价 = ROUNDDOWN(原申报价 × 目标前端价 ÷ 原前端价, 2)</code>
+              <code>预计最终前端价 = 建议申报价 × 原前端价 ÷ 原申报价</code>
+              <code>申报价降额 = 原申报价 − 建议申报价；申报价降幅 = 降额 ÷ 原申报价</code>
+            </div>
           </el-card>
         </el-col>
 
@@ -350,6 +409,20 @@
                   {{ b.meetsProfitFloor ? "利润底线通过" : "低于利润底线" }}
                 </el-tag>
               </div>
+            </div>
+            <div class="pr-formula-box pr-formula-box--b" data-testid="formula-strategy-b">
+              <div class="pr-formula-box__title">
+                <el-icon><Tickets /></el-icon>
+                <span>降低回报率公式</span>
+              </div>
+              <code>成本基数 = (单件成本K × 件数L + 头程P) ÷ 汇率H</code>
+              <code>固定部分 = SHEIN固定成本Z − 固定扣减</code>
+              <code>新 SHEIN 供货价 = 成本基数 × 目标回报率 + 固定部分</code>
+              <code>最终前端价 = 原前端价 × 新 SHEIN 供货价 ÷ 原 SHEIN 供货价</code>
+              <code>
+                达到目标允许的最高回报率 = (原SHEIN供货价 × 目标前端价 ÷ 原前端价 − 固定部分) ÷
+                成本基数
+              </code>
             </div>
           </el-card>
         </el-col>
@@ -630,11 +703,15 @@ interface FieldConfig {
   wide?: boolean;
 }
 
+const benchmarkFields: FieldConfig[] = [
+  { key: "quantity", label: "本品件数 L", unit: "件", hint: "同时用于活动成本基数" },
+  { key: "benchmarkQuantity", label: "对标件数（竞品）", unit: "件" },
+  { key: "benchmarkFrontPrice", label: "对标前端价（竞品）", unit: "USD" },
+];
+
 const priceFields: FieldConfig[] = [
   { key: "originalDeclaredPrice", label: "原申报价", unit: "USD" },
   { key: "originalFrontPrice", label: "原前端价", unit: "USD" },
-  { key: "targetFrontPrice", label: "目标前端价", unit: "USD" },
-  { key: "quantity", label: "件数 L", unit: "件", hint: "同时用于活动成本基数" },
   { key: "originalRoiPercent", label: "原回报率", unit: "%" },
   { key: "targetRoiPercent", label: "目标回报率", unit: "%", hint: "方案B降回报率的目标" },
 ];
@@ -715,8 +792,22 @@ const EMPTY_ORIGINAL = {
 const original = computed(() => result.value?.original ?? EMPTY_ORIGINAL);
 
 const targetFront = computed(() => {
-  const n = toCalcInput().targetFrontPrice;
-  return typeof n === "number" && Number.isFinite(n) ? n : NaN;
+  const manual = toCalcInput().targetFrontPrice;
+  if (typeof manual === "number" && Number.isFinite(manual)) return manual;
+  const own = Number(form.quantity);
+  const benchCount = Number(form.benchmarkQuantity);
+  const benchFront = Number(form.benchmarkFrontPrice);
+  if (
+    Number.isFinite(own) &&
+    own > 0 &&
+    Number.isFinite(benchCount) &&
+    benchCount > 0 &&
+    Number.isFinite(benchFront) &&
+    benchFront > 0
+  ) {
+    return (benchFront / benchCount) * own;
+  }
+  return Number.NaN;
 });
 const originalRoiPercent = computed(() => {
   const n = toCalcInput().originalRoiPercent;
@@ -979,6 +1070,54 @@ const comparisonRows = computed(() => {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px 16px;
+
+  &--four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.pr-computed {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 5px 11px;
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 8px;
+
+  &__label {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--el-color-primary);
+
+    :deep(.el-tag) {
+      height: 19px;
+      padding: 0 6px;
+      font-size: 10px;
+      transform: scale(0.92);
+      transform-origin: right center;
+    }
+  }
+
+  &__value {
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: var(--el-color-primary);
+  }
+
+  &__formula {
+    overflow: hidden;
+    font-size: 10px;
+    color: var(--el-text-color-secondary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .pr-field {
@@ -1340,6 +1479,59 @@ const comparisonRows = computed(() => {
   }
 }
 
+.pr-formula-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  margin-top: 12px;
+  color: var(--el-text-color-regular);
+  border: 1px dashed var(--el-border-color);
+  border-radius: 8px;
+
+  &--a {
+    background: var(--el-color-primary-light-9);
+    border-color: var(--el-color-primary-light-7);
+  }
+
+  &--b {
+    background: var(--el-color-warning-light-9);
+    border-color: var(--el-color-warning-light-5);
+  }
+
+  &__title {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-bottom: 2px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--el-text-color-primary);
+  }
+
+  &--a {
+    .pr-formula-box__title {
+      color: var(--el-color-primary);
+    }
+  }
+
+  &--b {
+    .pr-formula-box__title {
+      color: var(--el-color-warning);
+    }
+  }
+
+  code {
+    display: block;
+    font-family: consolas, "Courier New", monospace;
+    font-size: 11.5px;
+    line-height: 1.65;
+    color: var(--el-text-color-regular);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
 .pr-detail-wrap {
   overflow-x: auto;
 }
@@ -1551,6 +1743,10 @@ const comparisonRows = computed(() => {
 @media (width <= 1360px) {
   .pr-form-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .pr-form-grid--four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .pr-diff-cards {

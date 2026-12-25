@@ -24,6 +24,8 @@ export type NumericInputKey =
   | "originalDeclaredPrice"
   | "originalFrontPrice"
   | "targetFrontPrice"
+  | "benchmarkQuantity"
+  | "benchmarkFrontPrice"
   | "originalRoiPercent"
   | "targetRoiPercent"
   | "unitCostRmb"
@@ -39,7 +41,12 @@ export type NumericInput = number | null | undefined;
 export interface CalculatorInput {
   originalDeclaredPrice: NumericInput;
   originalFrontPrice: NumericInput;
+  /** 可选的目标前端价人工覆盖值；留空/不传时按竞品件均×本品件数自动折算。 */
   targetFrontPrice: NumericInput;
+  /** 对标（竞品）件数。 */
+  benchmarkQuantity: NumericInput;
+  /** 对标（竞品）前端价（USD）。 */
+  benchmarkFrontPrice: NumericInput;
   originalRoiPercent: NumericInput;
   targetRoiPercent: NumericInput;
   unitCostRmb: NumericInput;
@@ -80,6 +87,10 @@ export interface StrategyMetrics {
 }
 
 export interface CalculatorResult {
+  /** 本次实际使用的目标前端价（人工覆盖值，或竞品件均×本品件数）。 */
+  targetFrontPrice: number;
+  benchmarkPerPiecePrice: number;
+  targetFrontSource: "auto_per_piece" | "manual_override";
   original: {
     declaredPrice: number;
     frontPrice: number;
@@ -124,7 +135,9 @@ export interface CalculationOutcome {
 export const REFERENCE_INPUT: CalculatorInput = {
   originalDeclaredPrice: 20.16,
   originalFrontPrice: 19.06,
-  targetFrontPrice: 17.48,
+  targetFrontPrice: null,
+  benchmarkQuantity: 4,
+  benchmarkFrontPrice: 17.48,
   originalRoiPercent: 40,
   targetRoiPercent: 24,
   unitCostRmb: 10,
@@ -159,7 +172,8 @@ const FIELD_RULES: Array<{
 }> = [
   { key: "originalDeclaredPrice", label: "原申报价", positive: true },
   { key: "originalFrontPrice", label: "原前端价", positive: true },
-  { key: "targetFrontPrice", label: "目标前端价", positive: true },
+  { key: "benchmarkQuantity", label: "对标件数（竞品）", positive: true },
+  { key: "benchmarkFrontPrice", label: "对标前端价（竞品）", positive: true },
   { key: "originalRoiPercent", label: "原回报率", positive: true },
   { key: "targetRoiPercent", label: "目标回报率", positive: true },
   { key: "unitCostRmb", label: "单件成本 K", positive: true },
@@ -231,16 +245,41 @@ function validate(input: CalculatorInput): ValidationIssue[] {
     }
   }
 
-  // 件数必须为正整数（用于活动成本基数 L）。
-  const qty = input.quantity;
-  if (isFiniteNumber(qty) && qty > 0 && !Number.isInteger(qty) && !seenEmpty.has("quantity")) {
-    issues.push({
-      level: "error",
-      code: "quantity_not_integer",
-      field: "quantity",
-      blocking: true,
-      message: "件数 L 必须为正整数。",
-    });
+  // 本品件数与对标件数都必须为正整数。
+  for (const key of ["quantity", "benchmarkQuantity"] as const) {
+    const value = input[key];
+    if (isFiniteNumber(value) && value > 0 && !Number.isInteger(value) && !seenEmpty.has(key)) {
+      issues.push({
+        level: "error",
+        code: `${key}_not_integer`,
+        field: key,
+        blocking: true,
+        message:
+          key === "quantity" ? "本品件数 L 必须为正整数。" : "对标件数（竞品）必须为正整数。",
+      });
+    }
+  }
+
+  // 目标前端价是可选的人工覆盖项；留空走件均自动折算，非空则必须大于0。
+  const manualTarget = input.targetFrontPrice;
+  if (!isBlank(manualTarget)) {
+    if (!isFiniteNumber(manualTarget)) {
+      issues.push({
+        level: "error",
+        code: "invalid_targetFrontPrice",
+        field: "targetFrontPrice",
+        blocking: true,
+        message: "目标前端价（人工覆盖）必须是有效数字。",
+      });
+    } else if (manualTarget <= 0) {
+      issues.push({
+        level: "error",
+        code: "nonpositive_targetFrontPrice",
+        field: "targetFrontPrice",
+        blocking: true,
+        message: "目标前端价（人工覆盖）必须大于 0。",
+      });
+    }
   }
 
   // 回报率单独校验：明确区分超过100%与负数。
@@ -270,7 +309,8 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
   const required: NumericInputKey[] = [
     "originalDeclaredPrice",
     "originalFrontPrice",
-    "targetFrontPrice",
+    "benchmarkQuantity",
+    "benchmarkFrontPrice",
     "originalRoiPercent",
     "targetRoiPercent",
     "unitCostRmb",
@@ -287,7 +327,19 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
 
   const p0 = input.originalDeclaredPrice as number;
   const f0 = input.originalFrontPrice as number;
-  const targetFront = input.targetFrontPrice as number;
+  const benchmarkQuantity = input.benchmarkQuantity as number;
+  const benchmarkFrontPrice = input.benchmarkFrontPrice as number;
+  const ownQuantity = input.quantity as number;
+  const benchmarkPerPiecePrice = benchmarkFrontPrice / benchmarkQuantity;
+  const targetFrontSource: CalculatorResult["targetFrontSource"] = isFiniteNumber(
+    input.targetFrontPrice
+  )
+    ? "manual_override"
+    : "auto_per_piece";
+  const targetFront =
+    targetFrontSource === "manual_override"
+      ? (input.targetFrontPrice as number)
+      : benchmarkPerPiecePrice * ownQuantity;
   const roi0 = (input.originalRoiPercent as number) / 100;
   const roiTarget = (input.targetRoiPercent as number) / 100;
   const k = input.unitCostRmb as number;
@@ -433,6 +485,9 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
           : "两条路径均未达到目标前端价，需要重新调整输入。";
 
   const result: CalculatorResult = {
+    targetFrontPrice: targetFront,
+    benchmarkPerPiecePrice,
+    targetFrontSource,
     original: {
       declaredPrice: p0,
       frontPrice: f0,
