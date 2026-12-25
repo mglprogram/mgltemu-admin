@@ -373,6 +373,22 @@ export const constantRoutes: RouteRecordRaw[] = [
         name: "SheinPriceReverse",
         meta: { title: "SHEIN前端价推倒器", icon: "el-icon-Coin", keepAlive: true },
       },
+      {
+        /**
+         * 件均反推申报价计算器（2026-12-25 用户要求）。
+         *
+         * 口径来自附件《件均反推申报价计算器_简洁联动版_优化包》Excel「输入总表」看板：
+         *   方案A：降申报价 → 前端价（沿用原表线性系数，仅名义参考）
+         *   方案B：申报价保持原值 → 降 SHEIN 回报率 → 新 SHEIN 供货价 → 对应前端价
+         * 纯前端响应式计算，无接口依赖；引擎与校验在 views/shein/price-calculator/calculator.ts。
+         *
+         * ⚠ name 必须与 SFC 里 defineOptions({ name: "SheinPriceCalculator" }) 一致。
+         */
+        path: "price-calculator",
+        component: () => import("@/views/shein/price-calculator/index.vue"),
+        name: "SheinPriceCalculator",
+        meta: { title: "件均反推申报价计算器", icon: "el-icon-Coin", keepAlive: true },
+      },
     ],
   },
 
