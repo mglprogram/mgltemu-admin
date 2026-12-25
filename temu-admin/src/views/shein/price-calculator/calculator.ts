@@ -167,7 +167,8 @@ const FIELD_RULES: Array<{
   { key: "firstLegCostRmb", label: "头程费用 P", positive: true },
   { key: "exchangeRate", label: "汇率 H", positive: true },
   { key: "sheinFixedCostUsd", label: "SHEIN 固定成本 Z", positive: true },
-  { key: "fixedDeductionUsd", label: "固定扣减", positive: true },
+  // 固定扣减允许为 0：SHEIN 供货价低于 $29.99 时平台有 $2.99 运费补贴，公式末尾不再扣 2.99。
+  { key: "fixedDeductionUsd", label: "固定扣减", nonNegative: true },
   { key: "profitFloorRmb", label: "利润底线", nonNegative: true },
 ];
 

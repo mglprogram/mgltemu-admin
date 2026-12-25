@@ -644,12 +644,17 @@ const activityFields: FieldConfig[] = [
   { key: "firstLegCostRmb", label: "头程费用 P", unit: "RMB" },
   { key: "exchangeRate", label: "汇率 H", unit: "RMB/USD" },
   { key: "sheinFixedCostUsd", label: "SHEIN 固定成本 Z", unit: "USD" },
-  { key: "fixedDeductionUsd", label: "固定扣减", unit: "USD", hint: "参考公式末尾 −2.99" },
+  {
+    key: "fixedDeductionUsd",
+    label: "固定扣减",
+    unit: "USD",
+    hint: "可填0或2.99；低价单有运费补贴时填0",
+  },
   {
     key: "profitFloorRmb",
     label: "利润底线：最低 SHEIN 到手",
     unit: "RMB",
-    hint: "低于它会提示，默认 0",
+    hint: "只做预警：低于此金额标红；0＝不设底线",
   },
 ];
 

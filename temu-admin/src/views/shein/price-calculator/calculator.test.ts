@@ -144,6 +144,21 @@ test("汇率为0：提示除零，不给Infinity", () => {
   );
 });
 
+test("固定扣减允许为0：低价单有2.99运费补贴时不再扣减", () => {
+  const out = calculate(withInput({ fixedDeductionUsd: 0 }));
+  assert.equal(out.valid, true);
+  assert.equal(out.issues.length, 0);
+  assert.ok(out.result);
+  close(out.result!.costBaseUsd, 7.87727272727273);
+  close(out.result!.fixedPartUsd, 14.38, "固定部分应等于Z，不再减2.99");
+  close(out.result!.original.sheinSupplyPrice, 7.87727272727273 * 0.4 + 14.38);
+  close(out.result!.strategyB.newSheinSupplyPrice, 7.87727272727273 * 0.24 + 14.38);
+
+  const neg = calculate(withInput({ fixedDeductionUsd: -0.01 }));
+  assert.equal(neg.result, null);
+  assert.ok(neg.issues.some((x) => x.code === "negative_fixedDeductionUsd"));
+});
+
 test("回报率超过100%：原/目标都能具体提示", () => {
   const overOriginal = calculate(withInput({ originalRoiPercent: 120 }));
   assert.equal(overOriginal.result, null);
