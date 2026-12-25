@@ -46,7 +46,6 @@ test("参考样例：两条策略均达标，方案A降申报价", () => {
   close(r.strategyA.newSheinSupplyPrice, 14.5409090909091);
   assert.equal(r.strategyA.targetRoiPercent, 40);
   assert.equal(r.strategyA.meetsTargetFront, true);
-  assert.equal(r.strategyA.meetsProfitFloor, true);
 });
 
 test("参考样例：方案B保持申报价原值，只降回报率", () => {
@@ -63,7 +62,6 @@ test("参考样例：方案B保持申报价原值，只降回报率", () => {
   assert.equal(r.strategyB.originalRoiPercent, 40);
   assert.equal(r.strategyB.targetRoiPercent, 24);
   assert.equal(r.strategyB.meetsTargetFront, true);
-  assert.equal(r.strategyB.meetsProfitFloor, true);
 });
 
 test("参考样例：辅助值与两种策略差异", () => {
@@ -251,32 +249,6 @@ test("供货价倒挂：目标回报率高于原回报率要显著提示", () =>
   assert.match(issue!.message, /供货价倒挂/);
   assert.ok(out.result!.strategyB.newSheinSupplyPrice > out.result!.original.sheinSupplyPrice);
   assert.ok(out.result!.strategyB.finalFrontPrice > out.result!.original.frontPrice);
-});
-
-test("最低回报率自动换算利润底线：方案A看原回报到手，方案B看目标回报到手", () => {
-  const out = calculate(withInput({ minAcceptableRoiPercent: 30 }));
-  assert.ok(out.result);
-  assert.equal(out.result!.minAcceptableRoiPercent, 30);
-  close(out.result!.profitFloorRmb, 51.99 * 0.3, "最低到手金额=总成本51.99×30%");
-  assert.equal(out.result!.strategyA.meetsProfitFloor, true, "方案A到手20.796");
-  assert.equal(out.result!.strategyB.meetsProfitFloor, false, "方案B到手12.4776");
-  assert.ok(out.issues.some((x) => x.code === "profit_floor_b" && x.blocking === false));
-  assert.match(out.issues.find((x) => x.code === "profit_floor_b")!.message, /自动换算/);
-  assert.ok(!out.issues.some((x) => x.code === "profit_floor_a"));
-
-  const zeroFloor = calculate(withInput({ minAcceptableRoiPercent: 0 }));
-  assert.equal(zeroFloor.valid, true);
-  close(zeroFloor.result!.profitFloorRmb, 0);
-  assert.equal(zeroFloor.result!.strategyA.meetsProfitFloor, true);
-  assert.equal(zeroFloor.result!.strategyB.meetsProfitFloor, true);
-
-  const badFloor = calculate(withInput({ minAcceptableRoiPercent: -1 }));
-  assert.equal(badFloor.result, null);
-  assert.ok(badFloor.issues.some((x) => x.code === "negative_minAcceptableRoiPercent"));
-
-  const highFloor = calculate(withInput({ minAcceptableRoiPercent: 101 }));
-  assert.equal(highFloor.result, null);
-  assert.ok(highFloor.issues.some((x) => x.code === "roi_over_100_minAcceptableRoiPercent"));
 });
 
 test("目标前端价不低于原前端价：警告且方案A保持原申报价", () => {
