@@ -77,6 +77,25 @@ test("参考样例：辅助值与两种策略差异", () => {
   assert.ok(r.summary.includes("两条路径均达标"));
 });
 
+test("降到建议申报价后，到SHEIN活动供货价还剩多少降额与降幅", () => {
+  const r = calculate(REFERENCE_INPUT).result!;
+  const s0 = 14.5409090909091;
+  const sB = 13.2805454545455;
+
+  // 方案A：建议申报价18.48 vs 活动供货价14.54，相对建议申报价还能降多少
+  const gapA = 18.48 - s0;
+  close(r.strategyA.declaredPriceToSupplyGap, gapA, "方案A还能降额");
+  close(r.strategyA.declaredPriceToSupplyGapRate, gapA / 18.48, "方案A还能降幅");
+  close(r.strategyA.totalDeclaredToSupplyDrop, 20.16 - s0, "原申报→活动供货价总降额");
+  close(r.strategyA.totalDeclaredToSupplyDropRate, (20.16 - s0) / 20.16, "总降幅");
+
+  // 方案B：申报价保持20.16，活动供货价按目标回报率算出13.28
+  close(r.strategyB.declaredPriceToSupplyGap, 20.16 - sB, "方案B还能降额");
+  close(r.strategyB.declaredPriceToSupplyGapRate, (20.16 - sB) / 20.16, "方案B还能降幅");
+  close(r.strategyB.totalDeclaredToSupplyDrop, 20.16 - sB);
+  close(r.strategyB.totalDeclaredToSupplyDropRate, (20.16 - sB) / 20.16);
+});
+
 test("旧样例：16.50→目标15.76 向零取到16.26", () => {
   const out = calculate(
     withInput({
