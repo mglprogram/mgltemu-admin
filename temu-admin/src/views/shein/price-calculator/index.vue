@@ -304,7 +304,7 @@
             </div>
             <div
               class="pr-room-box"
-              :class="{ 'is-blocked': a.declaredPriceToSupplyGap <= 0 }"
+              :class="{ 'is-blocked': result.supplyRoomA.gap <= 0 }"
               data-testid="room-strategy-a"
             >
               <div class="pr-room-box__head">
@@ -313,26 +313,26 @@
                   <span>降到建议申报价后，距 SHEIN 活动供货价还能降</span>
                 </div>
                 <el-tag
-                  :type="a.declaredPriceToSupplyGap > 0 ? 'success' : 'danger'"
+                  :type="result.supplyRoomA.gap > 0 ? 'success' : 'danger'"
                   size="small"
                   effect="plain"
                   round
                 >
-                  {{ a.declaredPriceToSupplyGap > 0 ? "还有下调空间" : "已无下调空间" }}
+                  {{ result.supplyRoomA.gap > 0 ? "还有下调空间" : "已无下调空间" }}
                 </el-tag>
               </div>
               <div class="pr-room-box__numbers">
                 <div>
                   <span>还能降额</span>
-                  <strong>{{ money(Math.max(0, a.declaredPriceToSupplyGap)) }}</strong>
+                  <strong>{{ money(Math.max(0, result.supplyRoomA.gap)) }}</strong>
                 </div>
                 <div>
                   <span>还能降幅（相对建议申报价）</span>
-                  <strong>{{ percent(Math.max(0, a.declaredPriceToSupplyGapRate)) }}</strong>
+                  <strong>{{ percent(Math.max(0, result.supplyRoomA.gapRate)) }}</strong>
                 </div>
               </div>
               <div class="pr-room-box__formula">
-                <template v-if="a.declaredPriceToSupplyGap > 0">
+                <template v-if="result.supplyRoomA.gap > 0">
                   还能降额 = 建议申报价 {{ money(a.finalDeclaredPrice) }} − SHEIN 活动供货价
                   {{ money(a.newSheinSupplyPrice) }}；还能降幅 = 还能降额 ÷ 建议申报价
                   {{ money(a.finalDeclaredPrice) }}
@@ -435,47 +435,6 @@
               <div>
                 <span>目标 SHEIN 到手（RMB）</span>
                 <b>{{ rmb(b.sheinTakeHomeRmb) }}</b>
-              </div>
-            </div>
-            <div
-              class="pr-room-box pr-room-box--b"
-              :class="{ 'is-blocked': b.declaredPriceToSupplyGap <= 0 }"
-              data-testid="room-strategy-b"
-            >
-              <div class="pr-room-box__head">
-                <div class="pr-room-box__title">
-                  <el-icon><TrendCharts /></el-icon>
-                  <span>当前申报价距目标 SHEIN 活动供货价的空间</span>
-                </div>
-                <el-tag
-                  :type="b.declaredPriceToSupplyGap > 0 ? 'success' : 'danger'"
-                  size="small"
-                  effect="plain"
-                  round
-                >
-                  {{ b.declaredPriceToSupplyGap > 0 ? "还有下调空间" : "已无下调空间" }}
-                </el-tag>
-              </div>
-              <div class="pr-room-box__numbers">
-                <div>
-                  <span>还能降额</span>
-                  <strong>{{ money(Math.max(0, b.declaredPriceToSupplyGap)) }}</strong>
-                </div>
-                <div>
-                  <span>还能降幅（相对当前申报价）</span>
-                  <strong>{{ percent(Math.max(0, b.declaredPriceToSupplyGapRate)) }}</strong>
-                </div>
-              </div>
-              <div class="pr-room-box__formula">
-                <template v-if="b.declaredPriceToSupplyGap > 0">
-                  还能降额 = 当前申报价 {{ money(b.finalDeclaredPrice) }} − 目标 SHEIN 活动供货价
-                  {{ money(b.newSheinSupplyPrice) }}；还能降幅 = 还能降额 ÷ 当前申报价
-                  {{ money(b.finalDeclaredPrice) }}
-                </template>
-                <template v-else>
-                  目标 SHEIN 活动供货价 {{ money(b.newSheinSupplyPrice) }} 已不低于当前申报价
-                  {{ money(b.finalDeclaredPrice) }}，不能再下调申报价。
-                </template>
               </div>
             </div>
             <div class="pr-formula-box pr-formula-box--b" data-testid="formula-strategy-b">
@@ -603,36 +562,32 @@
                 <td class="is-b">{{ percent(b.supplyPriceDropRate) }}</td>
               </tr>
               <tr class="pr-detail__strong">
-                <td>距 SHEIN 活动供货价还能降额</td>
+                <td>距 SHEIN 活动供货价还能降额（方案A）</td>
                 <td>—</td>
-                <td class="is-a">{{ money(Math.max(0, a.declaredPriceToSupplyGap)) }}</td>
-                <td class="is-b">{{ money(Math.max(0, b.declaredPriceToSupplyGap)) }}</td>
+                <td class="is-a">{{ money(Math.max(0, result.supplyRoomA.gap)) }}</td>
+                <td class="is-b">—</td>
               </tr>
               <tr class="pr-detail__strong">
-                <td>还能降幅（相对各自申报价）</td>
+                <td>还能降幅（相对建议申报价，方案A）</td>
                 <td>—</td>
                 <td class="is-a">
-                  {{ percent(Math.max(0, a.declaredPriceToSupplyGapRate)) }}
+                  {{ percent(Math.max(0, result.supplyRoomA.gapRate)) }}
                 </td>
-                <td class="is-b">
-                  {{ percent(Math.max(0, b.declaredPriceToSupplyGapRate)) }}
-                </td>
+                <td class="is-b">—</td>
               </tr>
               <tr>
-                <td>原申报价 → SHEIN 活动供货价总降额</td>
+                <td>原申报价 → SHEIN 活动供货价总降额（方案A）</td>
                 <td>—</td>
-                <td class="is-a">{{ money(Math.max(0, a.totalDeclaredToSupplyDrop)) }}</td>
-                <td class="is-b">{{ money(Math.max(0, b.totalDeclaredToSupplyDrop)) }}</td>
+                <td class="is-a">{{ money(Math.max(0, result.supplyRoomA.totalDrop)) }}</td>
+                <td class="is-b">—</td>
               </tr>
               <tr>
-                <td>原申报价 → SHEIN 活动供货价总降幅</td>
+                <td>原申报价 → SHEIN 活动供货价总降幅（方案A）</td>
                 <td>—</td>
                 <td class="is-a">
-                  {{ percent(Math.max(0, a.totalDeclaredToSupplyDropRate)) }}
+                  {{ percent(Math.max(0, result.supplyRoomA.totalDropRate)) }}
                 </td>
-                <td class="is-b">
-                  {{ percent(Math.max(0, b.totalDeclaredToSupplyDropRate)) }}
-                </td>
+                <td class="is-b">—</td>
               </tr>
               <tr class="pr-detail__final">
                 <td>最终前端价（预计）</td>
@@ -988,12 +943,6 @@ const comparisonRows = computed(() => {
         takeHomeDiff >= 0
           ? `方案A 比 B 高 ${rmb(Math.abs(takeHomeDiff))}`
           : `方案B 比 A 高 ${rmb(Math.abs(takeHomeDiff))}`,
-    },
-    {
-      dimension: "距 SHEIN 活动供货价还能降额 / 还能降幅",
-      a: `${money(Math.max(0, sa.declaredPriceToSupplyGap))} / ${percent(Math.max(0, sa.declaredPriceToSupplyGapRate))}`,
-      b: `${money(Math.max(0, sb.declaredPriceToSupplyGap))} / ${percent(Math.max(0, sb.declaredPriceToSupplyGapRate))}`,
-      diff: `还能降额＝各自申报价−对应SHEIN活动供货价；A以建议申报价${money(sa.finalDeclaredPrice)}为基准，B以当前申报价${money(sb.finalDeclaredPrice)}为基准`,
     },
     {
       dimension: "目标前端价核对",

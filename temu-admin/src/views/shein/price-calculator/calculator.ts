@@ -81,14 +81,18 @@ export interface StrategyMetrics {
   frontPriceDropRate: number;
   sheinTakeHomeRmb: number;
   meetsTargetFront: boolean;
-  /** 从本策略申报价继续下调到本策略新SHEIN供货价的空间（USD）；负数代表供货价已高于申报价。 */
-  declaredPriceToSupplyGap: number;
-  /** 上述空间 ÷ 本策略申报价。 */
-  declaredPriceToSupplyGapRate: number;
-  /** 原申报价 → 本策略新SHEIN供货价 的总降额（USD）。 */
-  totalDeclaredToSupplyDrop: number;
-  /** 原申报价 → 本策略新SHEIN供货价 的总降幅。 */
-  totalDeclaredToSupplyDropRate: number;
+}
+
+/** 仅方案A使用：先把申报价降到建议值后，距 SHEIN 活动供货价还能降多少。 */
+export interface SupplyRoomMetrics {
+  /** 建议申报价 − 活动SHEIN供货价（USD）；负数代表供货价已高于建议申报价、无下调空间。 */
+  gap: number;
+  /** gap ÷ 建议申报价。 */
+  gapRate: number;
+  /** 原申报价 → 活动SHEIN供货价 的总降额（USD）。 */
+  totalDrop: number;
+  /** 原申报价 → 活动SHEIN供货价 的总降幅。 */
+  totalDropRate: number;
 }
 
 export interface CalculatorResult {
@@ -113,6 +117,8 @@ export interface CalculatorResult {
   requiredRoiFeasible: "可行" | "不可行：需负回报率" | "不可行：超过100%";
   strategyA: StrategyMetrics;
   strategyB: StrategyMetrics;
+  /** 该项只属于“降申报价”的方案A；方案B本身靠降回报率改供货价，不计算此空间。 */
+  supplyRoomA: SupplyRoomMetrics;
   difference: {
     /** A 最终前端价 − B 最终前端价；正数表示 B 更低。 */
     finalFrontAminusB: number;
@@ -395,8 +401,6 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
   const supplyDropB = s0 - sB;
   const supplyDropRateB = supplyDropB / s0;
   const takeHomeB = (k * l + p) * roiTarget;
-  const declaredToSupplyGapB = p0 - sB;
-  const declaredToSupplyGapRateB = declaredToSupplyGapB / p0;
 
   const requiredSupplyPrice = (s0 * targetFront) / f0;
   const requiredRoi = (requiredSupplyPrice - fixedPartUsd) / costBaseUsd;
@@ -418,10 +422,6 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
     frontPriceDropRate: (f0 - finalFrontA) / f0,
     sheinTakeHomeRmb: takeHomeA,
     meetsTargetFront: finalFrontA <= targetFront + EPS,
-    declaredPriceToSupplyGap: declaredToSupplyGapA,
-    declaredPriceToSupplyGapRate: declaredToSupplyGapRateA,
-    totalDeclaredToSupplyDrop: totalDropToSupplyA,
-    totalDeclaredToSupplyDropRate: totalDropToSupplyRateA,
   };
   const strategyB: StrategyMetrics = {
     finalDeclaredPrice: p0,
@@ -438,10 +438,6 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
     frontPriceDropRate: (f0 - finalFrontB) / f0,
     sheinTakeHomeRmb: takeHomeB,
     meetsTargetFront: finalFrontB <= targetFront + EPS,
-    declaredPriceToSupplyGap: declaredToSupplyGapB,
-    declaredPriceToSupplyGapRate: declaredToSupplyGapRateB,
-    totalDeclaredToSupplyDrop: declaredToSupplyGapB,
-    totalDeclaredToSupplyDropRate: declaredToSupplyGapRateB,
   };
 
   // ---------- 业务口径提示（不阻断数值展示，但必须显眼） ----------
@@ -498,6 +494,12 @@ export function calculate(input: CalculatorInput): CalculationOutcome {
     requiredRoiFeasible,
     strategyA,
     strategyB,
+    supplyRoomA: {
+      gap: declaredToSupplyGapA,
+      gapRate: declaredToSupplyGapRateA,
+      totalDrop: totalDropToSupplyA,
+      totalDropRate: totalDropToSupplyRateA,
+    },
     difference: {
       finalFrontAminusB: finalFrontA - finalFrontB,
       finalFrontDiffRateVsA: (finalFrontA - finalFrontB) / finalFrontA,
