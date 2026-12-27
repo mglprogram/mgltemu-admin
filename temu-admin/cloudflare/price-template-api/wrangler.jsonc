@@ -1,0 +1,13 @@
+{
+  // 独立 API Worker：产品模板模块的共享云端存储（Cloudflare KV）
+  "name": "shein-price-template-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-27",
+  "workers_dev": true,
+  "kv_namespaces": [
+    {
+      "binding": "TEMPLATES",
+      "id": "43352fe5c957418a80f55a05a6d146f2"
+    }
+  ]
+}

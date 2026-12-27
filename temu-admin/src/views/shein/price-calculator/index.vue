@@ -37,9 +37,35 @@
             <span class="pr-card__bar pr-card__bar--input"></span>
             <span>产品模板</span>
           </div>
-          <span class="pr-card__hint">
-            旧模板载入后改参数 → 更新当前模板；新产品填名称 → 保存为新模板
-          </span>
+          <div class="pr-tpl-headright">
+            <el-tag
+              :type="templateCloudBadge.type"
+              size="small"
+              effect="light"
+              round
+              data-testid="template-cloud-status"
+            >
+              <el-icon v-if="cloudApiEnabled && cloudState === 'online'">
+                <CircleCheckFilled />
+              </el-icon>
+              {{ templateCloudBadge.text }}
+            </el-tag>
+            <el-button
+              v-if="cloudApiEnabled"
+              size="small"
+              text
+              :loading="templateBusy === 'refresh'"
+              :disabled="Boolean(templateBusy) && templateBusy !== 'refresh'"
+              data-testid="template-refresh"
+              @click="refreshFromCloud(true)"
+            >
+              <el-icon v-if="templateBusy !== 'refresh'"><Refresh /></el-icon>
+              刷新云端
+            </el-button>
+            <span class="pr-card__hint">
+              旧模板载入后改参数 → 更新当前模板；新产品填名称 → 保存为新模板
+            </span>
+          </div>
         </div>
       </template>
       <div class="pr-tpl-toolbar">
@@ -48,7 +74,7 @@
           <el-input
             id="pr-template-name"
             v-model="productName"
-            :disabled="isExistingTemplate"
+            :disabled="isExistingTemplate || Boolean(templateBusy)"
             :maxlength="TEMPLATE_NAME_MAX_LENGTH"
             placeholder="例如：102105-3件套"
             clearable
@@ -62,6 +88,7 @@
             v-model="selectedTemplateId"
             placeholder="选择旧模板"
             class="pr-tpl-select"
+            :disabled="Boolean(templateBusy)"
             data-testid="template-select"
             @change="handleTemplateSelect"
           >
@@ -79,13 +106,18 @@
           </el-select>
         </div>
         <div class="pr-tpl-actions">
-          <el-button data-testid="template-new" @click="startNewTemplate">
+          <el-button
+            :disabled="Boolean(templateBusy)"
+            data-testid="template-new"
+            @click="startNewTemplate"
+          >
             <el-icon><Plus /></el-icon>
             <span>新建模板</span>
           </el-button>
           <el-button
             type="primary"
-            :disabled="isExistingTemplate"
+            :disabled="isExistingTemplate || Boolean(templateBusy)"
+            :loading="templateBusy === 'saving'"
             data-testid="template-save-new"
             @click="saveAsNewTemplate"
           >
@@ -95,7 +127,8 @@
           <el-button
             type="primary"
             plain
-            :disabled="!isExistingTemplate"
+            :disabled="!isExistingTemplate || Boolean(templateBusy)"
+            :loading="templateBusy === 'updating'"
             data-testid="template-update"
             @click="updateCurrentTemplate"
           >
@@ -105,7 +138,8 @@
           <el-button
             type="danger"
             link
-            :disabled="!isExistingTemplate"
+            :disabled="!isExistingTemplate || Boolean(templateBusy)"
+            :loading="templateBusy === 'deleting'"
             data-testid="template-delete"
             @click="deleteCurrentTemplate"
           >
@@ -126,10 +160,23 @@
           新产品：填产品名后点「保存为新模板」；旧产品：选旧模板，改完点「更新当前模板」。
         </span>
       </div>
+      <div
+        v-if="cloudApiEnabled && cloudError"
+        class="pr-tpl-error"
+        data-testid="template-cloud-error"
+      >
+        <el-icon><WarningFilled /></el-icon>
+        <span>
+          {{ cloudError }} 当前显示本机最近一次缓存；新增、更新、删除需云端连接恢复后再操作。
+        </span>
+      </div>
       <div class="pr-tpl-note">
         <el-icon><InfoFilled /></el-icon>
-        <span>
-          模板保存在当前浏览器本地，仅本机此浏览器可见；更换设备或清除浏览器数据不会保留。
+        <span v-if="cloudApiEnabled">
+          模板保存在云端共享存储，多人、多设备看到同一份数据；本机保留最近一次同步缓存供离线查看，云端离线时不能保存修改。
+        </span>
+        <span v-else>
+          本地模式（未配置云端环境变量）：模板仅保存在当前浏览器本地，换设备或清除浏览器数据不会保留。
         </span>
       </div>
     </el-card>
@@ -844,7 +891,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import {
   calculate,
@@ -862,6 +909,13 @@ import {
   updateTemplate,
   type SavedTemplate,
 } from "./templates";
+import {
+  createCloudTemplate,
+  deleteCloudTemplate,
+  getTemplateApiConfig,
+  listCloudTemplates,
+  updateCloudTemplate,
+} from "./templateApi";
 
 defineOptions({ name: "SheinPriceCalculator" });
 
@@ -925,8 +979,16 @@ function clearForm() {
 }
 
 // ---------------------------------------------------------------------------
-// 产品模板：localStorage 持久化；新产品自定义名称另存，旧模板载入后更新
+// 产品模板：云端（Cloudflare Worker + KV）为唯一共享源，本机 localStorage 仅作缓存；
+// 未配置云端环境变量时退化为纯本地模式。
+// 新产品自定义名称另存，旧模板载入后更新（带 revision 冲突检测）。
 // ---------------------------------------------------------------------------
+const templateApiConfig = getTemplateApiConfig(
+  import.meta.env as unknown as Record<string, unknown>
+);
+const cloudApiEnabled = Boolean(templateApiConfig);
+const TEMPLATE_MIGRATED_KEY = "shein-price-calculator:templates:cloud-migrated:v1";
+
 function readStoredTemplates(): SavedTemplate[] {
   try {
     return parseTemplates(window.localStorage.getItem(TEMPLATE_STORAGE_KEY));
@@ -939,6 +1001,12 @@ const templates = ref<SavedTemplate[]>(readStoredTemplates());
 const activeTemplateId = ref("");
 const selectedTemplateId = ref("");
 const productName = ref("");
+const cloudState = ref<"local" | "syncing" | "online" | "offline">(
+  templateApiConfig ? "syncing" : "local"
+);
+const cloudError = ref("");
+const cloudSyncedAt = ref("");
+const templateBusy = ref<"" | "refresh" | "saving" | "updating" | "deleting">("");
 
 function currentTemplateValues(): Record<string, string> {
   const out: Record<string, string> = {};
@@ -982,6 +1050,22 @@ const templateStatus = computed<{
     return { type: "warning", text: `当前模板：${active.name} · 有未保存修改` };
   return { type: "success", text: `当前模板：${active.name} · 已保存` };
 });
+const templateCloudBadge = computed<{
+  type: "success" | "warning" | "info" | "danger";
+  text: string;
+}>(() => {
+  if (!cloudApiEnabled) return { type: "info", text: "本地模式（未配置云端）" };
+  if (templateBusy.value === "refresh" || cloudState.value === "syncing") {
+    return { type: "info", text: "云端同步中…" };
+  }
+  if (cloudState.value === "online") {
+    return {
+      type: "success",
+      text: cloudSyncedAt.value ? `云端共享已连接 · ${cloudSyncedAt.value}` : "云端共享已连接",
+    };
+  }
+  return { type: "danger", text: "云端离线 · 当前显示本机缓存" };
+});
 
 function formatTemplateTime(iso: string): string {
   const date = new Date(iso);
@@ -1007,6 +1091,110 @@ function commitTemplates(next: SavedTemplate[]): boolean {
     return false;
   }
 }
+
+function writeTemplateCache(next: SavedTemplate[]) {
+  templates.value = next;
+  try {
+    window.localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* 云端已成功保存，本地缓存写失败只影响离线查看，不当作保存失败。 */
+  }
+}
+
+async function refreshFromCloud(showSuccess = false) {
+  if (!templateApiConfig) return;
+  if (templateBusy.value && templateBusy.value !== "refresh") return;
+  templateBusy.value = "refresh";
+  cloudState.value = "syncing";
+  cloudError.value = "";
+  try {
+    const res = await listCloudTemplates(templateApiConfig);
+    if (!res.ok) {
+      cloudState.value = "offline";
+      cloudError.value = res.message;
+      if (showSuccess) ElMessage.error(`刷新云端模板失败：${res.message}`);
+      return;
+    }
+    // 刷新前先记住“当前模板是谁、本地是否已有未保存修改”，用于合并其他设备的更新。
+    const activeBefore = activeTemplateId.value;
+    const previousActive = activeTemplate.value;
+    const dirtyBefore = isTemplateDirty.value;
+    const cloudList = res.value.slice();
+    let migratedCount = 0;
+    let migrationError = "";
+    let alreadyMigrated = false;
+    try {
+      alreadyMigrated = window.localStorage.getItem(TEMPLATE_MIGRATED_KEY) === "1";
+    } catch {
+      alreadyMigrated = false;
+    }
+    if (!alreadyMigrated) {
+      // 旧版本地模板只迁移一次：云端已有同 id/同名则跳过，不覆盖云端版本。
+      for (const legacy of readStoredTemplates()) {
+        const sameName = cloudList.some(
+          (item) => item.name.toLocaleLowerCase() === legacy.name.toLocaleLowerCase()
+        );
+        if (sameName || cloudList.some((item) => item.id === legacy.id)) continue;
+        const created = await createCloudTemplate(templateApiConfig, legacy.name, legacy.values);
+        if (created.ok) {
+          cloudList.push(created.value);
+          migratedCount++;
+        } else if (created.code === "duplicate_name" || created.code === "duplicate_id") {
+          continue;
+        } else {
+          migrationError = created.message;
+          break;
+        }
+      }
+      if (!migrationError) {
+        try {
+          window.localStorage.setItem(TEMPLATE_MIGRATED_KEY, "1");
+        } catch {
+          /* 忽略迁移标记写入失败；下次再比对同名幂等 */
+        }
+      }
+    }
+    if (migrationError) {
+      cloudState.value = "offline";
+      cloudError.value = `本机旧模板迁移云端失败：${migrationError}`;
+      ElMessage.error(cloudError.value);
+      return;
+    }
+    writeTemplateCache(cloudList);
+    cloudState.value = "online";
+    cloudSyncedAt.value = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+    if (activeBefore) {
+      const fresh = cloudList.find((item) => item.id === activeBefore);
+      if (!fresh) {
+        activeTemplateId.value = "";
+        selectedTemplateId.value = "";
+        productName.value = "";
+        if (showSuccess) ElMessage.warning("当前模板已被其他设备删除，已退出该模板。");
+      } else if (!dirtyBefore) {
+        // 本地没有未保存修改：自动采用云端最新版本（包括其他设备的更新）。
+        applyTemplate(fresh);
+      } else if (previousActive && fresh.revision !== previousActive.revision) {
+        ElMessage.warning(
+          `云端模板「${fresh.name}」已更新到第${fresh.revision}版；你本地有未保存修改，已保留当前输入。如需云端最新版请从下拉重新载入。`
+        );
+      }
+    }
+    if (migratedCount > 0) {
+      ElMessage.success(`已将本机 ${migratedCount} 个旧模板同步到云端。`);
+    } else if (showSuccess) {
+      ElMessage.success("已刷新云端模板列表。");
+    }
+  } catch {
+    cloudState.value = "offline";
+    cloudError.value = "云端模板同步异常，请稍后重试。";
+  } finally {
+    templateBusy.value = "";
+  }
+}
+
+onMounted(() => {
+  if (templateApiConfig) void refreshFromCloud(false);
+});
 
 function applyTemplate(tpl: SavedTemplate) {
   const values = normalizeTemplateValues(tpl.values);
@@ -1044,13 +1232,49 @@ async function handleTemplateSelect(id: string) {
 }
 
 function startNewTemplate() {
+  if (templateBusy.value) return;
   activeTemplateId.value = "";
   selectedTemplateId.value = "";
   productName.value = "";
   ElMessage.info("已进入新建模板模式：当前参数已保留，按新产品修改后填名称并点“保存为新模板”。");
 }
 
-function saveAsNewTemplate() {
+async function saveAsNewTemplate() {
+  if (templateBusy.value) return;
+  if (templateApiConfig) {
+    const name = productName.value.trim();
+    if (!name) {
+      ElMessage.warning("请输入产品名称（模板名），不能为空。");
+      return;
+    }
+    templateBusy.value = "saving";
+    try {
+      const res = await createCloudTemplate(templateApiConfig, name, currentTemplateValues());
+      if (!res.ok) {
+        if (res.status === 0) {
+          cloudState.value = "offline";
+          cloudError.value = res.message;
+        }
+        if (res.code === "duplicate_name") {
+          templateBusy.value = "";
+          await refreshFromCloud(false);
+        }
+        ElMessage.error(`保存失败：${res.message}`);
+        return;
+      }
+      const created = res.value;
+      writeTemplateCache([...templates.value, created]);
+      activeTemplateId.value = created.id;
+      selectedTemplateId.value = created.id;
+      productName.value = created.name;
+      cloudState.value = "online";
+      cloudSyncedAt.value = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      ElMessage.success(`已保存新产品模板「${created.name}」（第1版，已同步云端）。`);
+    } finally {
+      templateBusy.value = "";
+    }
+    return;
+  }
   const result = createTemplate(templates.value, productName.value, currentTemplateValues(), {
     id: makeTemplateId(),
     now: new Date().toISOString(),
@@ -1066,10 +1290,43 @@ function saveAsNewTemplate() {
   ElMessage.success(`已保存新产品模板「${result.template.name}」（第1版）。`);
 }
 
-function updateCurrentTemplate() {
+async function updateCurrentTemplate() {
+  if (templateBusy.value) return;
   const active = activeTemplate.value;
   if (!active) {
     ElMessage.warning("当前没有选中的旧模板。新产品请先填产品名称，再点“保存为新模板”。");
+    return;
+  }
+  if (templateApiConfig) {
+    templateBusy.value = "updating";
+    try {
+      const res = await updateCloudTemplate(
+        templateApiConfig,
+        active.id,
+        currentTemplateValues(),
+        active.revision
+      );
+      if (!res.ok) {
+        if (res.status === 0) {
+          cloudState.value = "offline";
+          cloudError.value = res.message;
+        }
+        if (res.code === "revision_conflict" || res.code === "not_found") {
+          templateBusy.value = "";
+          await refreshFromCloud(false);
+        }
+        ElMessage.error(`更新失败：${res.message}`);
+        return;
+      }
+      const updated = res.value;
+      writeTemplateCache(templates.value.map((item) => (item.id === updated.id ? updated : item)));
+      productName.value = updated.name;
+      cloudState.value = "online";
+      cloudSyncedAt.value = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      ElMessage.success(`已更新模板「${updated.name}」到第${updated.revision}版（云端已同步）。`);
+    } finally {
+      templateBusy.value = "";
+    }
     return;
   }
   const result = updateTemplate(
@@ -1088,11 +1345,14 @@ function updateCurrentTemplate() {
 }
 
 async function deleteCurrentTemplate() {
+  if (templateBusy.value) return;
   const active = activeTemplate.value;
   if (!active) return;
   try {
     await ElMessageBox.confirm(
-      `确定删除产品模板「${active.name}」吗？只删除本地保存的模板，当前页面数值会保留。`,
+      templateApiConfig
+        ? `确定删除云端产品模板「${active.name}」吗？删除后其他设备也将看不到该模板，当前页面数值会保留。`
+        : `确定删除产品模板「${active.name}」吗？只删除本地保存的模板，当前页面数值会保留。`,
       "删除产品模板",
       {
         confirmButtonText: "删除",
@@ -1101,6 +1361,29 @@ async function deleteCurrentTemplate() {
       }
     );
   } catch {
+    return;
+  }
+  if (templateApiConfig) {
+    templateBusy.value = "deleting";
+    try {
+      const res = await deleteCloudTemplate(templateApiConfig, active.id);
+      if (!res.ok) {
+        if (res.status === 0) {
+          cloudState.value = "offline";
+          cloudError.value = res.message;
+        }
+        ElMessage.error(`删除失败：${res.message}`);
+        return;
+      }
+      writeTemplateCache(templates.value.filter((item) => item.id !== active.id));
+      activeTemplateId.value = "";
+      selectedTemplateId.value = "";
+      productName.value = "";
+      cloudState.value = "online";
+      ElMessage.success(`已删除云端模板「${active.name}」。`);
+    } finally {
+      templateBusy.value = "";
+    }
     return;
   }
   if (!commitTemplates(deleteTemplate(templates.value, active.id))) return;
@@ -1411,6 +1694,20 @@ const comparisonRows = computed(() => {
   }
 }
 
+.pr-tpl-headright {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  justify-content: flex-end;
+
+  :deep(.el-tag) {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+  }
+}
+
 .pr-tpl-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1495,6 +1792,25 @@ const comparisonRows = computed(() => {
   font-size: 11px;
   line-height: 1.55;
   color: var(--el-text-color-placeholder);
+
+  .el-icon {
+    flex: 0 0 auto;
+    margin-top: 2px;
+  }
+}
+
+.pr-tpl-error {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 8px 11px;
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  border: 1px solid var(--el-color-danger-light-5);
+  border-radius: 8px;
 
   .el-icon {
     flex: 0 0 auto;

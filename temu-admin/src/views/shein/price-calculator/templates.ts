@@ -1,8 +1,9 @@
 /**
- * 件均反推申报价计算器 · 产品模板存取（纯前端、无后端依赖）
+ * 件均反推申报价计算器 · 产品模板校验与本地缓存工具
  *
- * 模板保存在当前浏览器的 localStorage，同一浏览器/同一站点下跨刷新保留。
- * 本模块只用纯函数处理增删改查，方便 node:test 直接验证，不依赖 Vue/DOM。
+ * 云端模式下真正持久化由 Worker + KV（templateApi.ts）负责，TEMPLATE_STORAGE_KEY
+ * 仅作为离线缓存 / 旧版本地模板迁移来源；未配置云端时也用于纯本地模式。
+ * 本模块保持纯函数，方便 node:test 直接验证，不依赖 Vue/DOM。
  */
 
 export const TEMPLATE_STORAGE_KEY = "shein-price-calculator:templates:v1";
