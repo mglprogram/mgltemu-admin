@@ -29,6 +29,111 @@
       </div>
     </div>
 
+    <!-- 产品模板：新产品另存命名，旧产品载入后更新 -->
+    <el-card shadow="never" class="pr-card pr-tpl-card">
+      <template #header>
+        <div class="pr-card__head">
+          <div class="pr-card__heading">
+            <span class="pr-card__bar pr-card__bar--input"></span>
+            <span>产品模板</span>
+          </div>
+          <span class="pr-card__hint">
+            旧模板载入后改参数 → 更新当前模板；新产品填名称 → 保存为新模板
+          </span>
+        </div>
+      </template>
+      <div class="pr-tpl-toolbar">
+        <div class="pr-tpl-field">
+          <label for="pr-template-name">产品名称（新模板自定义）</label>
+          <el-input
+            id="pr-template-name"
+            v-model="productName"
+            :disabled="isExistingTemplate"
+            :maxlength="TEMPLATE_NAME_MAX_LENGTH"
+            placeholder="例如：102105-3件套"
+            clearable
+            data-testid="template-name"
+          />
+        </div>
+        <div class="pr-tpl-field">
+          <label for="pr-template-select">已保存的旧模板（选择即载入）</label>
+          <el-select
+            id="pr-template-select"
+            v-model="selectedTemplateId"
+            placeholder="选择旧模板"
+            class="pr-tpl-select"
+            data-testid="template-select"
+            @change="handleTemplateSelect"
+          >
+            <el-option
+              v-for="tpl in sortedTemplates"
+              :key="tpl.id"
+              :label="tpl.name"
+              :value="tpl.id"
+            >
+              <div class="pr-tpl-option">
+                <span>{{ tpl.name }}</span>
+                <small>第{{ tpl.revision }}版</small>
+              </div>
+            </el-option>
+          </el-select>
+        </div>
+        <div class="pr-tpl-actions">
+          <el-button data-testid="template-new" @click="startNewTemplate">
+            <el-icon><Plus /></el-icon>
+            <span>新建模板</span>
+          </el-button>
+          <el-button
+            type="primary"
+            :disabled="isExistingTemplate"
+            data-testid="template-save-new"
+            @click="saveAsNewTemplate"
+          >
+            <el-icon><DocumentAdd /></el-icon>
+            <span>保存为新模板</span>
+          </el-button>
+          <el-button
+            type="primary"
+            plain
+            :disabled="!isExistingTemplate"
+            data-testid="template-update"
+            @click="updateCurrentTemplate"
+          >
+            <el-icon><Check /></el-icon>
+            <span>更新当前模板</span>
+          </el-button>
+          <el-button
+            type="danger"
+            link
+            :disabled="!isExistingTemplate"
+            data-testid="template-delete"
+            @click="deleteCurrentTemplate"
+          >
+            <el-icon><Delete /></el-icon>
+            <span>删除</span>
+          </el-button>
+        </div>
+      </div>
+      <div class="pr-tpl-status">
+        <el-tag :type="templateStatus.type" effect="light" round data-testid="template-status">
+          {{ templateStatus.text }}
+        </el-tag>
+        <span v-if="activeTemplate" class="pr-tpl-status__meta">
+          创建 {{ formatTemplateTime(activeTemplate.createdAt) }} · 最近保存
+          {{ formatTemplateTime(activeTemplate.updatedAt) }} · 第{{ activeTemplate.revision }}版
+        </span>
+        <span v-else class="pr-tpl-status__meta">
+          新产品：填产品名后点「保存为新模板」；旧产品：选旧模板，改完点「更新当前模板」。
+        </span>
+      </div>
+      <div class="pr-tpl-note">
+        <el-icon><InfoFilled /></el-icon>
+        <span>
+          模板保存在当前浏览器本地，仅本机此浏览器可见；更换设备或清除浏览器数据不会保留。
+        </span>
+      </div>
+    </el-card>
+
     <!-- 假设提醒：参考工作簿已明确标注的两条未确认口径 -->
     <div class="pr-assumption">
       <el-icon class="pr-assumption__icon"><WarningFilled /></el-icon>
@@ -739,13 +844,24 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive } from "vue";
+import { computed, reactive, ref } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
 import {
   calculate,
   REFERENCE_INPUT,
   type CalculatorInput,
   type NumericInputKey,
 } from "./calculator";
+import {
+  createTemplate,
+  deleteTemplate,
+  normalizeTemplateValues,
+  parseTemplates,
+  TEMPLATE_NAME_MAX_LENGTH,
+  TEMPLATE_STORAGE_KEY,
+  updateTemplate,
+  type SavedTemplate,
+} from "./templates";
 
 defineOptions({ name: "SheinPriceCalculator" });
 
@@ -785,6 +901,7 @@ const activityFields: FieldConfig[] = [
 ];
 
 type FormState = Record<NumericInputKey, string>;
+const FORM_KEYS = Object.keys(REFERENCE_INPUT) as NumericInputKey[];
 
 function toForm(input: CalculatorInput): FormState {
   const out = {} as FormState;
@@ -805,6 +922,192 @@ function clearForm() {
   for (const key of Object.keys(form) as NumericInputKey[]) {
     form[key] = "";
   }
+}
+
+// ---------------------------------------------------------------------------
+// 产品模板：localStorage 持久化；新产品自定义名称另存，旧模板载入后更新
+// ---------------------------------------------------------------------------
+function readStoredTemplates(): SavedTemplate[] {
+  try {
+    return parseTemplates(window.localStorage.getItem(TEMPLATE_STORAGE_KEY));
+  } catch {
+    return [];
+  }
+}
+
+const templates = ref<SavedTemplate[]>(readStoredTemplates());
+const activeTemplateId = ref("");
+const selectedTemplateId = ref("");
+const productName = ref("");
+
+function currentTemplateValues(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of FORM_KEYS) out[key] = typeof form[key] === "string" ? form[key] : "";
+  return out;
+}
+
+/** 只按计算器认识的字段顺序生成快照，用于判断旧模板是否有未保存修改。 */
+function canonicalTemplateValues(values: Record<string, string>): string {
+  const normalized = normalizeTemplateValues(values);
+  const ordered: Record<string, string> = {};
+  for (const key of FORM_KEYS) ordered[key] = normalized[key] ?? "";
+  return JSON.stringify(ordered);
+}
+
+const activeTemplate = computed(
+  () => templates.value.find((item) => item.id === activeTemplateId.value) ?? null
+);
+const isExistingTemplate = computed(() => Boolean(activeTemplate.value));
+const sortedTemplates = computed(() =>
+  templates.value
+    .slice()
+    .sort(
+      (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name, "zh-Hans-CN")
+    )
+);
+const isTemplateDirty = computed(() => {
+  const active = activeTemplate.value;
+  if (!active) return true;
+  return (
+    canonicalTemplateValues(currentTemplateValues()) !== canonicalTemplateValues(active.values)
+  );
+});
+const templateStatus = computed<{
+  type: "success" | "warning" | "info";
+  text: string;
+}>(() => {
+  const active = activeTemplate.value;
+  if (!active) return { type: "info", text: "新建模板（未保存）" };
+  if (isTemplateDirty.value)
+    return { type: "warning", text: `当前模板：${active.name} · 有未保存修改` };
+  return { type: "success", text: `当前模板：${active.name} · 已保存` };
+});
+
+function formatTemplateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function makeTemplateId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function commitTemplates(next: SavedTemplate[]): boolean {
+  try {
+    window.localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(next));
+    templates.value = next;
+    return true;
+  } catch {
+    ElMessage.error("保存失败：当前浏览器本地存储不可用或空间已满，模板未保存。");
+    return false;
+  }
+}
+
+function applyTemplate(tpl: SavedTemplate) {
+  const values = normalizeTemplateValues(tpl.values);
+  for (const key of FORM_KEYS) form[key] = typeof values[key] === "string" ? values[key] : "";
+  activeTemplateId.value = tpl.id;
+  selectedTemplateId.value = tpl.id;
+  productName.value = tpl.name;
+}
+
+async function handleTemplateSelect(id: string) {
+  if (!id) return;
+  const target = templates.value.find((item) => item.id === id);
+  if (!target) return;
+  if (id === activeTemplateId.value) return;
+  if (isTemplateDirty.value) {
+    try {
+      await ElMessageBox.confirm(
+        activeTemplate.value
+          ? `当前模板「${activeTemplate.value.name}」有未保存修改，载入「${target.name}」会覆盖当前输入，确定继续吗？`
+          : `当前是未保存的新模板输入，载入旧模板「${target.name}」会覆盖这些数值，确定继续吗？`,
+        "切换产品模板",
+        {
+          confirmButtonText: "继续载入",
+          cancelButtonText: "取消",
+          type: "warning",
+        }
+      );
+    } catch {
+      selectedTemplateId.value = activeTemplateId.value || "";
+      return;
+    }
+  }
+  applyTemplate(target);
+  ElMessage.success(`已载入模板「${target.name}」，修改参数后点“更新当前模板”保存。`);
+}
+
+function startNewTemplate() {
+  activeTemplateId.value = "";
+  selectedTemplateId.value = "";
+  productName.value = "";
+  ElMessage.info("已进入新建模板模式：当前参数已保留，按新产品修改后填名称并点“保存为新模板”。");
+}
+
+function saveAsNewTemplate() {
+  const result = createTemplate(templates.value, productName.value, currentTemplateValues(), {
+    id: makeTemplateId(),
+    now: new Date().toISOString(),
+  });
+  if (!result.ok) {
+    ElMessage.warning(result.message);
+    return;
+  }
+  if (!commitTemplates(result.templates)) return;
+  activeTemplateId.value = result.template.id;
+  selectedTemplateId.value = result.template.id;
+  productName.value = result.template.name;
+  ElMessage.success(`已保存新产品模板「${result.template.name}」（第1版）。`);
+}
+
+function updateCurrentTemplate() {
+  const active = activeTemplate.value;
+  if (!active) {
+    ElMessage.warning("当前没有选中的旧模板。新产品请先填产品名称，再点“保存为新模板”。");
+    return;
+  }
+  const result = updateTemplate(
+    templates.value,
+    active.id,
+    currentTemplateValues(),
+    new Date().toISOString()
+  );
+  if (!result.ok) {
+    ElMessage.warning(result.message);
+    return;
+  }
+  if (!commitTemplates(result.templates)) return;
+  productName.value = result.template.name;
+  ElMessage.success(`已更新模板「${result.template.name}」到第${result.template.revision}版。`);
+}
+
+async function deleteCurrentTemplate() {
+  const active = activeTemplate.value;
+  if (!active) return;
+  try {
+    await ElMessageBox.confirm(
+      `确定删除产品模板「${active.name}」吗？只删除本地保存的模板，当前页面数值会保留。`,
+      "删除产品模板",
+      {
+        confirmButtonText: "删除",
+        cancelButtonText: "取消",
+        type: "warning",
+      }
+    );
+  } catch {
+    return;
+  }
+  if (!commitTemplates(deleteTemplate(templates.value, active.id))) return;
+  activeTemplateId.value = "";
+  selectedTemplateId.value = "";
+  productName.value = "";
+  ElMessage.success(`已删除模板「${active.name}」。`);
 }
 
 function toCalcInput(): CalculatorInput {
@@ -1096,6 +1399,106 @@ const comparisonRows = computed(() => {
 .pr-input-card {
   :deep(.el-card__body) {
     padding-top: 12px;
+  }
+}
+
+.pr-tpl-card {
+  border-top: 3px solid var(--el-color-primary-light-3);
+
+  :deep(.el-card__body) {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+}
+
+.pr-tpl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 14px;
+  align-items: flex-end;
+}
+
+.pr-tpl-field {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+
+  label {
+    overflow: hidden;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--el-text-color-regular);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :deep(.el-input__wrapper),
+  :deep(.el-select__wrapper) {
+    border-radius: 7px;
+  }
+
+  :deep(.el-input.is-disabled .el-input__inner) {
+    color: var(--el-text-color-primary);
+    -webkit-text-fill-color: var(--el-text-color-primary);
+  }
+}
+
+.pr-tpl-select {
+  width: 100%;
+}
+
+.pr-tpl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.pr-tpl-option {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  justify-content: space-between;
+
+  small {
+    font-size: 11px;
+    color: var(--el-text-color-placeholder);
+  }
+}
+
+.pr-tpl-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  padding: 8px 12px;
+  margin-top: 12px;
+  background: var(--el-fill-color-lighter);
+  border: 1px dashed var(--el-border-color-lighter);
+  border-radius: 8px;
+
+  &__meta {
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--el-text-color-secondary);
+  }
+}
+
+.pr-tpl-note {
+  display: flex;
+  gap: 5px;
+  align-items: flex-start;
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--el-text-color-placeholder);
+
+  .el-icon {
+    flex: 0 0 auto;
+    margin-top: 2px;
   }
 }
 
