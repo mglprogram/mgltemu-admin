@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""把 201701 图库下每张图片改成 1:1、800x800（TEMU 轮播图要求）。
+"""把 201701 图库下每张图片改成 1:1、1000x1000（TEMU 轮播图要求：宽高均 >800px）。
 
 规则（与 2B 已有的「束腰1比1-7张」口径一致）：
-  · 非正方形的图：白底居中补边到 max(w,h) 正方形，不裁掉任何内容，再缩到 800x800
-  · 已是正方形的图（2B 的 1600/1785 方图）：直接缩到 800x800
+  · 非正方形的图：白底居中补边到 max(w,h) 正方形，不裁掉任何内容，再缩到 1000x1000
+  · 已是正方形的图（2B 的 1600/1785 方图）：直接缩到 1000x1000
   · 保存 JPEG（quality 92 起，必要时降质确保 <=2MB）
-  · 原图先备份到 out/201701-originals-backup/，重复运行不会二次处理
+  · 原图先备份到 out/201701-originals-backup/，重跑时始终从备份原图重新处理
 """
 import json
 import shutil
@@ -16,7 +16,7 @@ from PIL import Image
 
 ROOT = Path(r"D:\together\货号\运动户外\运动户外\图库\201701")
 BACKUP = Path(r"D:\AI-workplace\TEMU\out\201701-originals-backup")
-TARGET = 800
+TARGET = 1000   # 平台要求宽高均「大于」800px，取 1000x1000
 MAX_BYTES = 2 * 1024 * 1024
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 
@@ -61,9 +61,9 @@ def main() -> int:
         })
         print("%-46s %4dx%-4d -> %dx%d  %dKB  q=%d"
               % (str(rel), sw, sh, TARGET, TARGET, p.stat().st_size // 1024, q))
-    manifest = ROOT / "_square800_manifest.json"
+    manifest = ROOT / "_square1000_manifest.json"
     manifest.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("共 %d 张，全部 1:1 800x800；原始备份: %s" % (len(rows), BACKUP))
+    print("共 %d 张，全部 1:1 1000x1000；原始备份: %s" % (len(rows), BACKUP))
     return 0
 
 
