@@ -648,8 +648,9 @@ def build_draft_save_payload(
 
         sku_reqs: list[dict] = []
         default_vol = spec.get("default_volume_cm") or [30, 25, 4]
+        size_spec_title = str(spec.get("size_spec_title") or "尺码")
         for sz_name, sz_cfg in sizes_dict.items():
-            s_sp, s_err = _resolve_sale_spec(tpl_props, "尺码", str(sz_name))
+            s_sp, s_err = _resolve_sale_spec(tpl_props, size_spec_title, str(sz_name))
             if s_err:
                 errors.append(s_err)
             elif s_sp:
