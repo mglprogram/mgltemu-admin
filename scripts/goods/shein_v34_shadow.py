@@ -605,6 +605,95 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
                         rr["note"] = (str(rr.get("reason") or "") + "；" +
                                       str(key_results[k].get("shared_source_adjusted") or "同源组件削减"))
 
+    # ---- 2026-12-29：新纳管 BS 衍生产品先扣掉其它在售链接的实物占用 ----
+    # 现有 reconcile_shared_sources 只处理 zero_exploration 的配方目标、且按全尺码汇总校验；
+    # 这批新衍生产品的母款 3BHL 等在线已被旧路径占用 95%+，不能再按 own 独立挂量，会超卖。
+    if zero_on:
+        bs_rules = (rules.get("by_store") or {}).get("BS") or {}
+        bs_borrow_map = {}
+        for b in bs_rules.get("borrow") or []:
+            tgt_s = sync._style_key(b.get("target") or "")
+            srcs = [sync._style_key(x) for x in (b.get("sources") or [])]
+            if tgt_s and srcs:
+                bs_borrow_map[tgt_s] = srcs[0]
+        _scope_styles = {str(x).lower() for x in ((cfg.get("manage_missing_styles") or {}).get("BS") or [])}
+
+        def _consume(style, qty):
+            """一个 style 每卖 1 件消耗的源（款,套系）→用量。"""
+            rsets = rules_ok.get(style) or []
+            if rsets:
+                best = min(rsets, key=lambda z: sum(qt for _, qt in z))
+                return [(comp, int(qt) * qty) for comp, qt in best]
+            if style in bs_borrow_map:
+                return [(bs_borrow_map[style], qty)]
+            return [(style, qty)]
+
+        _new_keys = set()
+        for rr in flat:
+            if rr.get("store") != "BS" or rr.get("mode") != "zero_exploration":
+                continue
+            k = tuple(rr.get("key") or ())
+            if ("%s-%s" % (k[0], k[1])).lower() in _scope_styles and int(rr.get("now") or 0) == 0 \
+                    and int(rr.get("target") or 0) > 0:
+                _new_keys.add(k)
+        if _new_keys:
+            _fixed = defaultdict(float)
+            for rr in flat:
+                if rr.get("store") != "BS":
+                    continue
+                k = tuple(rr.get("key") or ())
+                if k in _new_keys:
+                    continue
+                nv = int(rr.get("now") or 0)
+                if nv <= 0:
+                    continue
+                for src, q in _consume((k[0], k[1]), nv):
+                    _fixed[(src[0], src[1], k[2])] += q
+            _need = defaultdict(float)
+            for k in _new_keys:
+                rr = key_results[k]["rows"].get("BS") or {}
+                tv = int(rr.get("target") or 0)
+                for src, q in _consume((k[0], k[1]), tv):
+                    _need[(src[0], src[1], k[2])] += q
+            _ratio_by_key = {}
+            for k in _new_keys:
+                rr = key_results[k]["rows"].get("BS") or {}
+                old = int(rr.get("target") or 0)
+                if old <= 0:
+                    continue
+                _rk = 1.0
+                for src, q in _consume((k[0], k[1]), old):
+                    sk = (src[0], src[1], k[2])
+                    av = float((raw_panel.get(sk) or {}).get("total") or 0)
+                    free = av - _fixed.get(sk, 0.0)
+                    nv = _need.get(sk, 0.0)
+                    if free <= 0:
+                        _rk = 0.0
+                    elif nv > free > 0:
+                        _rk = min(_rk, free / nv)
+                if _rk < 1.0:
+                    _ratio_by_key[k] = max(0.0, _rk)
+            if _ratio_by_key:
+                print("[v34] 新增衍生产品共享源库存不足：按尺码剩余可用削减 %d 个 Key（比例 %.2f~%.2f）"
+                      % (len(_ratio_by_key), min(_ratio_by_key.values()), max(_ratio_by_key.values())), flush=True)
+                for k, _rk in _ratio_by_key.items():
+                    rr = key_results[k]["rows"].get("BS") or {}
+                    old = int(rr.get("target") or 0)
+                    new_t = int(math.floor(old * _rk + 1e-9))
+                    rr["target"] = new_t
+                    rr["delta"] = new_t - int(rr.get("now") or 0)
+                    rr["action"] = pool._v34_action(new_t, int(rr.get("now") or 0))
+                    rr["shared_source_adjusted"] = "新衍生产品：其它在售已占源库存，按剩余比例 %.3f 削减" % _rk
+                    rr["target_before_reconcile"] = old
+                for fr in flat:
+                    if fr.get("store") == "BS" and tuple(fr.get("key") or ()) in _ratio_by_key:
+                        k = tuple(fr.get("key") or ())
+                        rr2 = key_results[k]["rows"].get("BS") or {}
+                        fr["target"] = rr2.get("target")
+                        fr["delta"] = rr2.get("delta")
+                        fr["action"] = rr2.get("action")
+                        fr["note"] = (str(fr.get("reason") or "") + "；" + str(rr2.get("shared_source_adjusted") or ""))
+
     # ---- 旧策略对照（仅读最近一份计划表，不改它） ----
     old_map, old_file = ({}, "")
     if compare_plan:
