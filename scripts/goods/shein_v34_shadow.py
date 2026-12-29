@@ -405,6 +405,11 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
                 own_i = int(math.floor(float(own) + 1e-9)) if own is not None else None
             except (TypeError, ValueError):
                 own_i = None
+            # 用户 2026-12-29：26 个新上架 SKC 全部纳入库存管理。若面板/规则无该款码记录，
+            # 按 own=0 纳入（V3.4 stockout→清零），不再走 build 的 alt/noinfo 跳过。
+            if own_i is None and ("%s-%s" % (key[0], key[1])).lower() in {
+                    str(x).lower() for x in ((cfg.get("manage_missing_styles") or {}).get(st) or [])}:
+                own_i = 0
             rec = strict.get(st, {}).get(key)
             if rec is None:
                 d_val, d_status, d_error = None, "missing", "missing"
