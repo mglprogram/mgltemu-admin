@@ -256,6 +256,41 @@ class PW:
         return txt
 
     # ---------------- 登录 ----------------
+    def _load_cookie_fallback(self) -> bool:
+        """cookie 兜底（2026-12-29 修）：帕沃尔 login.php 偶发返回 200 空页面（服务端问题），
+        密码登录拿不到 ECS[user_id]；此时复用 powerwarehouse-ops 的 cookie.txt（浏览器会话），
+        验证 `stock.php?act=list` 能打开真库存页（不是登录页）才接受。"""
+        try:
+            cand = os.environ.get("PW_COOKIE_FILE") or os.path.join(
+                os.path.expanduser("~"), ".agents", "skills", "powerwarehouse-ops",
+                "scripts", "cookie.txt")
+            if not os.path.exists(cand):
+                return False
+            raw = open(cand, encoding="utf-8", errors="ignore").read().strip()
+            if not raw or "user_id" not in raw:
+                return False
+            for part in raw.split(";"):
+                if "=" not in part:
+                    continue
+                k, v = part.strip().split("=", 1)
+                k = k.strip()
+                if not k:
+                    continue
+                c = http.cookiejar.Cookie(
+                    0, k, v.strip(), None, False, "www.powerwarehouse.net", False,
+                    False, "/", True, False, None, False, None, None, {})
+                self.jar.set_cookie(c)
+            with self.op.open(urllib.request.Request(BASE + "stock.php?act=list"),
+                              timeout=self.timeout) as r:
+                d = r.read().decode("utf-8", "ignore")
+            if "库存管理" in d and "act_login" not in d and len(d) > 10000:
+                print("   [pw] ⚠ 密码登录失败，已用 cookie.txt 兜底（登录页当前返回空，疑似帕沃尔服务端异常）",
+                      flush=True)
+                return True
+        except Exception as e:  # noqa: BLE001
+            print("   [pw] cookie 兜底异常：%s" % str(e)[:120], flush=True)
+        return False
+
     def login(self) -> bool:
         def once() -> None:
             self.op.open(urllib.request.Request(LOGIN_URL), timeout=self.timeout).read()
@@ -270,8 +305,14 @@ class PW:
             if not any("user_id" in c.name for c in self.jar):
                 raise PWError("登录失败：没拿到 ECS[user_id] cookie（账号/密码不对？）")
         # 登录是只读语义（无非幂等副作用），整段可重试
-        self._retry(lambda: once() or b"")
-        return True
+        try:
+            self._retry(lambda: once() or b"")
+            return True
+        except PWError as e:
+            # 2026-12-29：login.php 服务端返回 200 空页 → 密码登录必失败 → cookie 兜底
+            if self._load_cookie_fallback():
+                return True
+            raise
 
     # ---------------- 发货列表 ----------------
     def list_page(self, shop_id: str, start: str, end: str, page: int = 1,
