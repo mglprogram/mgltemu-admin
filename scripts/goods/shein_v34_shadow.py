@@ -607,68 +607,81 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
                         rr["note"] = (str(rr.get("reason") or "") + "；" +
                                       str(key_results[k].get("shared_source_adjusted") or "同源组件削减"))
 
-    # ---- 2026-12-29：新纳管 BS 衍生产品先扣掉其它在售链接的实物占用 ----
+    # ---- 2026-12-29：纳管衍生产品共享母款/组件，每轮按尺码扣除其它在售占用 ----
     # 现有 reconcile_shared_sources 只处理 zero_exploration 的配方目标、且按全尺码汇总校验；
-    # 这批新衍生产品的母款 3BHL 等在线已被旧路径占用 95%+，不能再按 own 独立挂量，会超卖。
+    # 这批新衍生产品不能按 own 独立挂量，否则会与母款/在售重复占用同一批实物库存。
     if zero_on:
-        bs_rules = (rules.get("by_store") or {}).get("BS") or {}
-        bs_borrow_map = {}
-        for b in bs_rules.get("borrow") or []:
-            tgt_s = sync._style_key(b.get("target") or "")
-            srcs = [sync._style_key(x) for x in (b.get("sources") or [])]
-            if tgt_s and srcs:
-                bs_borrow_map[tgt_s] = srcs[0]
-        _scope_styles = {str(x).lower() for x in ((cfg.get("derivative_shared_cap_styles") or {}).get("BS") or [])}
-        # 自动衍生匹配到的款（同款号去掉尾部数字=仓内有货母款，且无显式规则）也纳入共享源约束
-        _bs_explicit = set()
-        for _b in bs_rules.get("borrow") or []:
-            _t = sync._style_key(_b.get("target") or "")
-            if _t:
-                _bs_explicit.add(_t)
-        for _r in bs_rules.get("recipes") or []:
-            _t = sync._style_key(_r.get("target") or "")
-            if _t:
-                _bs_explicit.add(_t)
-        for _pair in bs_rules.get("equivalents") or []:
-            for _x in _pair:
-                _t = sync._style_key(_x or "")
+        _all_rules = rules.get("by_store") or {}
+        _cap_cfg = cfg.get("derivative_shared_cap_styles") or {}
+        _cap_stores = sorted([st for st, v in _cap_cfg.items() if v])
+        _borrow_maps = {}
+        _scope_by_store = {}
+        for _st in _cap_stores:
+            _sr = _all_rules.get(_st) or {}
+            _cm = _all_rules.get("COMMON") or {}
+            _bm = {}
+            for _b in list(_cm.get("borrow") or []) + list(_sr.get("borrow") or []):
+                _ts = sync._style_key(_b.get("target") or "")
+                _ss = [sync._style_key(x) for x in (_b.get("sources") or [])]
+                if _ts and _ss:
+                    _bm.setdefault(_ts, _ss[0])
+            _borrow_maps[_st] = _bm
+            _scope_by_store[_st] = {str(x).lower() for x in (_cap_cfg.get(_st) or [])}
+        # 自动衍生匹配（BS）：非显式规则的数字后缀衍生款也纳入共享源约束
+        if "BS" in _scope_by_store:
+            _bs_rules = _all_rules.get("BS") or {}
+            _bs_explicit = set()
+            for _b in _bs_rules.get("borrow") or []:
+                _t = sync._style_key(_b.get("target") or "")
                 if _t:
                     _bs_explicit.add(_t)
-        for rr in flat:
-            if rr.get("store") != "BS" or rr.get("mode") != "zero_exploration":
-                continue
-            k = tuple(rr.get("key") or ())
-            style = (k[0], k[1])
-            if style in _bs_explicit:
-                continue
-            _m = re.search(r"(?<=[a-z])(\d+(?:\.\d+)*)$", k[1], re.I)
-            if not _m or _m.start() <= 0:
-                continue
-            _base = (k[0], k[1][:_m.start()])
-            if any(float(rv.get("total") or 0) > 0 for (cc, vv, ss), rv in raw_panel.items()
-                   if (cc, vv) == _base):
-                _scope_styles.add("%s-%s" % style)
+            for _r in _bs_rules.get("recipes") or []:
+                _t = sync._style_key(_r.get("target") or "")
+                if _t:
+                    _bs_explicit.add(_t)
+            for _pair in _bs_rules.get("equivalents") or []:
+                for _x in _pair:
+                    _t = sync._style_key(_x or "")
+                    if _t:
+                        _bs_explicit.add(_t)
+            for rr in flat:
+                if rr.get("store") != "BS" or rr.get("mode") != "zero_exploration":
+                    continue
+                k = tuple(rr.get("key") or ())
+                style = (k[0], k[1])
+                if style in _bs_explicit:
+                    continue
+                _m = re.search(r"(?<=[a-z])(\d+(?:\.\d+)*)$", k[1], re.I)
+                if not _m or _m.start() <= 0:
+                    continue
+                _base = (k[0], k[1][:_m.start()])
+                if any(float(rv.get("total") or 0) > 0 for (cc, vv, ss), rv in raw_panel.items()
+                       if (cc, vv) == _base):
+                    _scope_by_store["BS"].add("%s-%s" % style)
 
-        def _consume(style, qty):
-            """一个 style 每卖 1 件消耗的源（款,套系）→用量。"""
+        def _consume(st, style, qty):
+            """一个 style 在 st 店每卖 1 件消耗的源（款,套系）→用量。"""
             rsets = rules_ok.get(style) or []
             if rsets:
                 best = min(rsets, key=lambda z: sum(qt for _, qt in z))
                 return [(comp, int(qt) * qty) for comp, qt in best]
-            if style in bs_borrow_map:
-                return [(bs_borrow_map[style], qty)]
+            bm = _borrow_maps.get(st) or {}
+            if style in bm:
+                return [(bm[style], qty)]
             return [(style, qty)]
 
         _new_keys = set()
         for rr in flat:
-            if rr.get("store") != "BS" or rr.get("mode") != "zero_exploration":
+            st = rr.get("store")
+            if st not in _scope_by_store or rr.get("mode") != "zero_exploration":
                 continue
             k = tuple(rr.get("key") or ())
-            if ("%s-%s" % (k[0], k[1])).lower() in _scope_styles \
+            if ("%s-%s" % (k[0], k[1])).lower() in _scope_by_store[st] \
                     and int(rr.get("target") or 0) > 0:
                 _new_keys.add(k)
         if _new_keys:
             _fixed = defaultdict(float)
+            # 固定占用仍沿用 BS 侧现有在售占用口径（其它店既有在线不纳入本轮重分配）
             for rr in flat:
                 if rr.get("store") != "BS":
                     continue
@@ -678,48 +691,52 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
                 nv = int(rr.get("now") or 0)
                 if nv <= 0:
                     continue
-                for src, q in _consume((k[0], k[1]), nv):
+                for src, q in _consume("BS", (k[0], k[1]), nv):
                     _fixed[(src[0], src[1], k[2])] += q
             _need = defaultdict(float)
             for k in _new_keys:
-                rr = key_results[k]["rows"].get("BS") or {}
-                tv = int(rr.get("target") or 0)
-                for src, q in _consume((k[0], k[1]), tv):
-                    _need[(src[0], src[1], k[2])] += q
+                for st2, rr in key_results[k]["rows"].items():
+                    tv = int(rr.get("target") or 0)
+                    if tv <= 0:
+                        continue
+                    for src, q in _consume(st2, (k[0], k[1]), tv):
+                        _need[(src[0], src[1], k[2])] += q
             _ratio_by_key = {}
             for k in _new_keys:
-                rr = key_results[k]["rows"].get("BS") or {}
-                old = int(rr.get("target") or 0)
-                if old <= 0:
-                    continue
                 _rk = 1.0
-                for src, q in _consume((k[0], k[1]), old):
-                    sk = (src[0], src[1], k[2])
-                    av = float((raw_panel.get(sk) or {}).get("total") or 0)
-                    free = av - _fixed.get(sk, 0.0)
-                    nv = _need.get(sk, 0.0)
-                    if free <= 0:
-                        _rk = 0.0
-                    elif nv > free > 0:
-                        _rk = min(_rk, free / nv)
+                for st2, rr in key_results[k]["rows"].items():
+                    old = int(rr.get("target") or 0)
+                    if old <= 0:
+                        continue
+                    for src, q in _consume(st2, (k[0], k[1]), old):
+                        sk = (src[0], src[1], k[2])
+                        av = float((raw_panel.get(sk) or {}).get("total") or 0)
+                        free = av - _fixed.get(sk, 0.0)
+                        nv = _need.get(sk, 0.0)
+                        if free <= 0:
+                            _rk = 0.0
+                        elif nv > free > 0:
+                            _rk = min(_rk, free / nv)
                 if _rk < 1.0:
                     _ratio_by_key[k] = max(0.0, _rk)
             if _ratio_by_key:
-                print("[v34] 新增衍生产品共享源库存不足：按尺码剩余可用削减 %d 个 Key（比例 %.2f~%.2f）"
+                print("[v34] 纳管衍生产品共享源库存不足：按尺码剩余可用削减 %d 个 Key（比例 %.2f~%.2f）"
                       % (len(_ratio_by_key), min(_ratio_by_key.values()), max(_ratio_by_key.values())), flush=True)
                 for k, _rk in _ratio_by_key.items():
-                    rr = key_results[k]["rows"].get("BS") or {}
-                    old = int(rr.get("target") or 0)
-                    new_t = int(math.floor(old * _rk + 1e-9))
-                    rr["target"] = new_t
-                    rr["delta"] = new_t - int(rr.get("now") or 0)
-                    rr["action"] = pool._v34_action(new_t, int(rr.get("now") or 0))
-                    rr["shared_source_adjusted"] = "新衍生产品：其它在售已占源库存，按剩余比例 %.3f 削减" % _rk
-                    rr["target_before_reconcile"] = old
+                    for st2, rr in key_results[k]["rows"].items():
+                        if rr.get("target") is None:
+                            continue
+                        old = int(rr.get("target") or 0)
+                        new_t = int(math.floor(old * _rk + 1e-9))
+                        rr["target"] = new_t
+                        rr["delta"] = new_t - int(rr.get("now") or 0)
+                        rr["action"] = pool._v34_action(new_t, int(rr.get("now") or 0))
+                        rr["shared_source_adjusted"] = "纳管衍生产品：其它在售已占源库存，按剩余比例 %.3f 削减" % _rk
+                        rr["target_before_reconcile"] = old
                 for fr in flat:
-                    if fr.get("store") == "BS" and tuple(fr.get("key") or ()) in _ratio_by_key:
-                        k = tuple(fr.get("key") or ())
-                        rr2 = key_results[k]["rows"].get("BS") or {}
+                    k = tuple(fr.get("key") or ())
+                    if k in _ratio_by_key and fr.get("target") is not None:
+                        rr2 = (key_results[k]["rows"].get(fr["store"]) or {})
                         fr["target"] = rr2.get("target")
                         fr["delta"] = rr2.get("delta")
                         fr["action"] = rr2.get("action")
