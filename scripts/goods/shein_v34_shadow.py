@@ -316,7 +316,9 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
         rules = _load_rules(rules_path)
         ruled = {}
         for st in stores:
-            ruled[st] = sync.apply_rules(copy.deepcopy(raw_panel), st, rules_path or None)
+            _cand = [e.get("seller") for e in _read_export_raw(st) if e.get("seller")]
+            ruled[st] = sync.apply_rules(copy.deepcopy(raw_panel), st, rules_path or None,
+                                         candidate_styles=_cand)
 
     rules_ok = _recipes_by_target(rules)
 
@@ -616,7 +618,36 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
             srcs = [sync._style_key(x) for x in (b.get("sources") or [])]
             if tgt_s and srcs:
                 bs_borrow_map[tgt_s] = srcs[0]
-        _scope_styles = {str(x).lower() for x in ((cfg.get("manage_missing_styles") or {}).get("BS") or [])}
+        _scope_styles = {str(x).lower() for x in ((cfg.get("derivative_shared_cap_styles") or {}).get("BS") or [])}
+        # 自动衍生匹配到的款（同款号去掉尾部数字=仓内有货母款，且无显式规则）也纳入共享源约束
+        _bs_explicit = set()
+        for _b in bs_rules.get("borrow") or []:
+            _t = sync._style_key(_b.get("target") or "")
+            if _t:
+                _bs_explicit.add(_t)
+        for _r in bs_rules.get("recipes") or []:
+            _t = sync._style_key(_r.get("target") or "")
+            if _t:
+                _bs_explicit.add(_t)
+        for _pair in bs_rules.get("equivalents") or []:
+            for _x in _pair:
+                _t = sync._style_key(_x or "")
+                if _t:
+                    _bs_explicit.add(_t)
+        for rr in flat:
+            if rr.get("store") != "BS" or rr.get("mode") != "zero_exploration":
+                continue
+            k = tuple(rr.get("key") or ())
+            style = (k[0], k[1])
+            if style in _bs_explicit:
+                continue
+            _m = re.search(r"(?<=[a-z])(\d+(?:\.\d+)*)$", k[1], re.I)
+            if not _m or _m.start() <= 0:
+                continue
+            _base = (k[0], k[1][:_m.start()])
+            if any(float(rv.get("total") or 0) > 0 for (cc, vv, ss), rv in raw_panel.items()
+                   if (cc, vv) == _base):
+                _scope_styles.add("%s-%s" % style)
 
         def _consume(style, qty):
             """一个 style 每卖 1 件消耗的源（款,套系）→用量。"""
@@ -633,7 +664,7 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
             if rr.get("store") != "BS" or rr.get("mode") != "zero_exploration":
                 continue
             k = tuple(rr.get("key") or ())
-            if ("%s-%s" % (k[0], k[1])).lower() in _scope_styles and int(rr.get("now") or 0) == 0 \
+            if ("%s-%s" % (k[0], k[1])).lower() in _scope_styles \
                     and int(rr.get("target") or 0) > 0:
                 _new_keys.add(k)
         if _new_keys:

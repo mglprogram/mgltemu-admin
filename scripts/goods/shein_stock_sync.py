@@ -720,12 +720,16 @@ def _recipe_target_styles(rules_path=None) -> set:
     return out
 
 
-def apply_rules(panel: dict, store: str, rules_path: Path = None) -> dict:
+def apply_rules(panel: dict, store: str, rules_path: Path = None,
+                candidate_styles=None) -> dict:
     """套用「替代 / 拆解」规则，给缺货的款补出可用库存（只影响仓内 total）。
 
     · equivalents：本款某尺码仓内 <=0 时，用对方的同尺码库存（**不相加**，避免重复计数）
     · recipes    ：目标款某尺码可得 = floor(min(组件同尺码库存 / 用量))
     · 取 max(本款, 规则推算)，并把来源写进 rule_src，计划表里能看到
+    · candidate_styles：当店在售 MSKU 列表（可选）。数字后缀衍生款若在规则里没配，
+      会自动找「同款号、去掉尾部数字后的套系」在仓内已有库存的母款并单向借；
+      2026-12-29 用户：以后新衍生货号无需逐个人工报映射（如 102104-5SetA1.1←102104-5SetA）。
     """
     p = Path(rules_path or RULES_PATH)
     if not p.exists():
@@ -826,6 +830,53 @@ def apply_rules(panel: dict, store: str, rules_path: Path = None) -> dict:
     def _blocked(style) -> bool:
         k = _style_key(style)
         return any(k in grp for grp in no_borrow) if k else False
+
+    # ①a 自动衍生匹配（2026-12-29 用户：以后新衍生产品自动找仓内相似度极高的母款）
+    # 仅在同店、同款号、去掉套系尾部数字/点号后完全相同的仓内有货母款时触发。
+    # 例：102104-5SetA1.1 → 102104-5SetA；R1026-3BHL1 → R1026-3BHL。
+    # 已显式配置在 borrow / recipes / equivalents 或禁借组的款不自动加，避免覆盖人工规则。
+    if candidate_styles and cfg.get("auto_derivative_borrow", True):
+        _explicit_t = set()
+        for _b in brs:
+            _t = _style_key(_b.get("target") or "")
+            if _t:
+                _explicit_t.add(_t)
+        for _rc in rc:
+            _t = _style_key(_rc.get("target") or "")
+            if _t:
+                _explicit_t.add(_t)
+        for _eq in eq:
+            for _x in _eq:
+                _t = _style_key(_x or "")
+                if _t:
+                    _explicit_t.add(_t)
+        _auto_seen = set()
+        for _cand in candidate_styles:
+            _k = norm_key(_cand)
+            if not _k:
+                continue
+            _style = (_k[0], _k[1])
+            if _style in _explicit_t or _style in _auto_seen:
+                continue
+            _m = re.search(r"(?<=[a-z])(\d+(?:\.\d+)*)$", _k[1], re.I)
+            if not _m:
+                continue
+            _base_var = _k[1][:_m.start()]
+            if not _base_var:
+                continue
+            _base = (_k[0], _base_var)
+            _base_rows = by_style.get(_base) or {}
+            if not _base_rows or not any((v or 0) > 0 for v in _base_rows.values()):
+                continue
+            _tgt_name = "%s-%s" % (_k[0], _k[1])
+            _base_name = "%s-%s" % (_k[0], _base_var)
+            if _blocked(_tgt_name) or _blocked(_base_name):
+                continue
+            brs.append({"target": _tgt_name, "sources": [_base_name]})
+            _explicit_t.add(_style)
+            _auto_seen.add(_style)
+            print("[rules] 自动衍生匹配：%s ← %s（同款号去数字后缀，仓内母款有库存）"
+                  % (_tgt_name, _base_name))
 
     for br in brs:
         if _blocked(br.get("target")) or any(_blocked(s) for s in (br.get("sources") or [])):
@@ -1092,7 +1143,8 @@ def build(export: str, store: str, days_target: float, gap: float = 50.0,
     exp = zp.load_export(export)
     panel = load_panel()
     if use_rules:
-        panel = apply_rules(panel, store, rules_path)
+        panel = apply_rules(panel, store, rules_path,
+                            candidate_styles=[r.get("seller") for r in exp if r.get("seller")])
     sdaily = load_store_daily(store_daily_xlsx, store, store_daily_sheet) if store_daily_xlsx else {}
     ledger = load_ledger(store_daily_xlsx, store, store_daily_sheet) if (store_daily_xlsx and policy == "v2") else {}
     # 头程真实 ETA（按「款-套系-尺码」取最早一票），替代固定 45 天交期
