@@ -567,6 +567,29 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
             res = pool.allocate_v34_key(key, per, P, G, U, ledger_valid=ledger_valid,
                                         ledger_reason=ledger_reason, be_ratio=be_ratio,
                                         zero_cfg=(zcfg if zero_on else None))
+        # 用户 2026-12-30：新上架 SKC 在库存天数充足（G≤0/缺失，D 视为充足）时，
+        # 必须按库存×80% 给量；不进入探索池配额，也不为其它链接让出配额。
+        # 仅可售天数 <3 天（有效 G 且 D≤3）才走上面的 V3.4 配额分配。
+        if res.get("mode") == "zero_exploration":
+            _nr = cfg.get("new_skc_ratio") or {}
+            if _nr.get("enabled", False):
+                _style_name = "%s-%s" % (key[0], key[1])
+                _ratio = Decimal(str(_nr.get("ratio") or "0.8"))
+                _hit = any(_style_name in {str(x).lower() for x in ((_nr.get("styles") or {}).get(s) or [])}
+                           for s in (res.get("active") or ()))
+                if _hit:
+                    res["mode"] = "new_skc_ratio"
+                    res["reason"] = "新上架SKC且库存天数充足(G无效) → 库存×80%（不参与探索配额）"
+                    for s in (res.get("active") or ()):
+                        rr = (res.get("rows") or {}).get(s)
+                        if not rr or not rr.get("eligible"):
+                            continue
+                        _own = rr.get("own")
+                        _base = int(_own) if _own is not None else int(res.get("P") or 0)
+                        tgt = int(Decimal(_base) * _ratio) if _base > 0 else 0
+                        rr["target"] = tgt
+                        rr["delta"] = tgt - int(rr.get("now") or 0)
+                        rr["action"] = pool._v34_action(tgt, int(rr.get("now") or 0))
         res["skc_status"] = {s: per[s].get("skc_status", "") for s in per}
         key_results[key] = res
         for st in sorted(res["rows"]):
