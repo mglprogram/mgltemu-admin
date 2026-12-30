@@ -575,12 +575,12 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
             if _nr.get("enabled", False):
                 _style_name = "%s-%s" % (key[0], key[1])
                 _ratio = Decimal(str(_nr.get("ratio") or "0.8"))
-                _hit = any(_style_name in {str(x).lower() for x in ((_nr.get("styles") or {}).get(s) or [])}
-                           for s in (res.get("active") or ()))
-                if _hit:
+                _hit_stores = [s for s in (res.get("active") or ())
+                               if _style_name in {str(x).lower() for x in ((_nr.get("styles") or {}).get(s) or [])}]
+                if _hit_stores:
                     res["mode"] = "new_skc_ratio"
                     res["reason"] = "新上架SKC且库存天数充足(G无效) → 库存×80%（不参与探索配额）"
-                    for s in (res.get("active") or ()):
+                    for s in _hit_stores:
                         rr = (res.get("rows") or {}).get(s)
                         if not rr or not rr.get("eligible"):
                             continue
