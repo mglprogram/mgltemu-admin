@@ -256,14 +256,16 @@ class PW:
         return txt
 
     # ---------------- 登录 ----------------
-    def _load_cookie_fallback(self) -> bool:
-        """cookie 兜底（2026-12-29 修）：帕沃尔 login.php 偶发返回 200 空页面（服务端问题），
-        密码登录拿不到 ECS[user_id]；此时复用 powerwarehouse-ops 的 cookie.txt（浏览器会话），
-        验证 `stock.php?act=list` 能打开真库存页（不是登录页）才接受。"""
+    def _load_cookie_fallback(self, allow_refresh: bool = True) -> bool:
+        """cookie 兜底（2026-12-29 修；2026-12-30 增加自动刷新）：
+        帕沃尔 login.php 新增滑动验证（「请先完成滑动验证」）→ 账号密码 POST 拿不到
+        ECS[user_id]；此时复用 powerwarehouse-ops 的 cookie.txt（浏览器会话），
+        验证 `stock.php?act=list` 能打开真库存页（不是登录页）才接受。
+        cookie.txt 也过期时，尝试用 pw_browser 的 Chrome profile 全量 cookie 刷新一次。"""
+        cand = os.environ.get("PW_COOKIE_FILE") or os.path.join(
+            os.path.expanduser("~"), ".agents", "skills", "powerwarehouse-ops",
+            "scripts", "cookie.txt")
         try:
-            cand = os.environ.get("PW_COOKIE_FILE") or os.path.join(
-                os.path.expanduser("~"), ".agents", "skills", "powerwarehouse-ops",
-                "scripts", "cookie.txt")
             if not os.path.exists(cand):
                 return False
             raw = open(cand, encoding="utf-8", errors="ignore").read().strip()
@@ -284,11 +286,23 @@ class PW:
                               timeout=self.timeout) as r:
                 d = r.read().decode("utf-8", "ignore")
             if "库存管理" in d and "act_login" not in d and len(d) > 10000:
-                print("   [pw] ⚠ 密码登录失败，已用 cookie.txt 兜底（登录页当前返回空，疑似帕沃尔服务端异常）",
+                print("   [pw] ⚠ 密码登录失败（可能被滑块验证拦截），已用 cookie.txt 兜底",
                       flush=True)
                 return True
         except Exception as e:  # noqa: BLE001
             print("   [pw] cookie 兜底异常：%s" % str(e)[:120], flush=True)
+        # cookie.txt 过期/不可用 → 从浏览器 profile 全量刷新一次（2026-12-30）
+        if allow_refresh:
+            try:
+                _plib = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+                    os.path.abspath(__file__)))), "power", "lib")
+                if _plib not in sys.path:
+                    sys.path.insert(0, _plib)
+                import pw_cookie_sync  # noqa: PLC0415
+                if pw_cookie_sync.refresh_cookie_file(cand, log=print):
+                    return self._load_cookie_fallback(allow_refresh=False)
+            except Exception as e:  # noqa: BLE001
+                print("   [pw] cookie 自动刷新失败：%s" % str(e)[:120], flush=True)
         return False
 
     def login(self) -> bool:
