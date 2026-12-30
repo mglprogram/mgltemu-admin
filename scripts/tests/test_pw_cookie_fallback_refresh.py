@@ -49,3 +49,37 @@ def test_bottom_sync_has_cookie_fallback():
     assert "def _load_pw_cookie_fallback" in src
     assert "_load_pw_cookie_fallback(s, base)" in src, "fetch_export 账密登录拿不到 user_id 时要用 cookie 兜底"
     assert "user_id" in src and "cookie.txt" in src
+
+
+def test_refresh_failure_sends_feishu_alert_with_cooldown(tmp_path, monkeypatch):
+    """2026-12-30 用户令：自动刷新失败 → 飞书告警（30 分钟冷却，不刷屏）。"""
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import types
+    import notify_push
+    import pw_cookie_sync as P
+
+    calls = []
+    monkeypatch.setenv("PW_COOKIE_ALERT_STATE", str(tmp_path / "alert.json"))
+    monkeypatch.setattr(notify_push, "push_group",
+                        lambda title, msg, **kw: (calls.append((title, msg)) or (True, "ok")))
+    # 让 pw_browser.ensure 返回 None 模拟刷新失败
+    fake = types.SimpleNamespace(ensure=lambda log=None: (None, False))
+    monkeypatch.setitem(sys.modules, "pw_browser", fake)
+
+    assert P.refresh_cookie_file(log=lambda m: None) is False
+    assert len(calls) == 1, "刷新失败应推送一次飞书群告警"
+    assert "TEMU" in calls[0][0], "群机器人关键词校验：标题要以 TEMU 开头"
+    assert "滑块" in calls[0][1] or "登录" in calls[0][1]
+
+    # 冷却期内再次失败 → 不再重复推送
+    assert P.refresh_cookie_file(log=lambda m: None) is False
+    assert len(calls) == 1, "30 分钟冷却期内不应重复告警"
+
+
+def test_alert_never_raises_when_notify_breaks(tmp_path, monkeypatch):
+    import pw_cookie_sync as P
+    monkeypatch.setenv("PW_COOKIE_ALERT_STATE", str(tmp_path / "alert2.json"))
+    monkeypatch.setattr(P, "ALERT_COOLDOWN_SEC", 0)
+    import notify_push
+    monkeypatch.setattr(notify_push, "push_group", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    P._alert_refresh_failed("test reason", log=None)   # 不应抛异常
