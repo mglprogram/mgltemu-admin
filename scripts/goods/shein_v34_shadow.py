@@ -570,7 +570,10 @@ def run_offline(stores, ledger="auto", out_dir=None, pool_config="",
         # 用户 2026-12-30：新上架 SKC 在库存天数充足（G≤0/缺失，D 视为充足）时，
         # 必须按库存×80% 给量；不进入探索池配额，也不为其它链接让出配额。
         # 仅可售天数 <3 天（有效 G 且 D≤3）才走上面的 V3.4 配额分配。
-        if res.get("mode") == "zero_exploration":
+        _zero_sales_exhausted = (res.get("mode") == "blocked"
+                                 and str(res.get("reason") or "").startswith("探索池")
+                                 and isinstance(res.get("P"), int) and res.get("P") > 0)
+        if res.get("mode") == "zero_exploration" or _zero_sales_exhausted:
             _nr = cfg.get("new_skc_ratio") or {}
             if _nr.get("enabled", False):
                 _style_name = "%s-%s" % (key[0], key[1])
