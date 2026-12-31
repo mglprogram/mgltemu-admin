@@ -21,6 +21,7 @@ from __future__ import annotations
 import http.cookiejar
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -305,28 +306,62 @@ class PW:
                 print("   [pw] cookie 自动刷新失败：%s" % str(e)[:120], flush=True)
         return False
 
+    def _login_once(self) -> None:
+        self.op.open(urllib.request.Request(LOGIN_URL), timeout=self.timeout).read()
+        body = urllib.parse.urlencode({
+            "username": self.user, "password": self.pwd,
+            "act": "act_login", "back_act": "./user.php",
+        }).encode("utf-8")
+        req = urllib.request.Request(BASE + "login.php", data=body, headers={
+            "Referer": LOGIN_URL,
+            "Content-Type": "application/x-www-form-urlencoded"})
+        self.op.open(req, timeout=self.timeout).read()
+        if not any("user_id" in c.name for c in self.jar):
+            raise PWError("登录失败：没拿到 ECS[user_id] cookie（账号/密码不对？）")
+
+    def _account_name(self) -> str:
+        """当前会话登录的账号名（从 user.php 页面读），读不到返回 ""。"""
+        try:
+            html = self.get("user.php")
+        except Exception:  # noqa: BLE001
+            return ""
+        m = re.search(r"博盈通豪\d*", html or "")
+        return m.group(0) if m else ""
+
+    def _logout_and_clear(self) -> None:
+        try:
+            self.get("login.php?act=logout")
+        except Exception:  # noqa: BLE001
+            pass
+        self.jar.clear()
+
     def login(self) -> bool:
-        def once() -> None:
-            self.op.open(urllib.request.Request(LOGIN_URL), timeout=self.timeout).read()
-            body = urllib.parse.urlencode({
-                "username": self.user, "password": self.pwd,
-                "act": "act_login", "back_act": "./user.php",
-            }).encode("utf-8")
-            req = urllib.request.Request(BASE + "login.php", data=body, headers={
-                "Referer": LOGIN_URL,
-                "Content-Type": "application/x-www-form-urlencoded"})
-            self.op.open(req, timeout=self.timeout).read()
-            if not any("user_id" in c.name for c in self.jar):
-                raise PWError("登录失败：没拿到 ECS[user_id] cookie（账号/密码不对？）")
         # 登录是只读语义（无非幂等副作用），整段可重试
         try:
-            self._retry(lambda: once() or b"")
-            return True
-        except PWError as e:
+            self._retry(lambda: self._login_once() or b"")
+        except PWError:
             # 2026-12-29：login.php 服务端返回 200 空页 → 密码登录必失败 → cookie 兜底
-            if self._load_cookie_fallback():
-                return True
-            raise
+            if not self._load_cookie_fallback():
+                raise
+        # ★ 2026-12-31 用户明确：货件跟踪 / 库存只认 博盈通豪2（14450）。
+        #   「非豪2账号的单，直接切号」—— cookie 兜底或残留会话可能是别的账号（如豪4），
+        #   只验证"能打开库存页"不够，必须核对登录后的账号名；不是豪2 就登出清 cookie，
+        #   用豪2 凭证重新登录一次；还不对就抛错，绝不拿错账号的数据。
+        who = self._account_name()
+        if who and who != PW_REQUIRED_USER:
+            print("   [pw] 当前账号 %r 不是 %s → 直接切号重登" % (who, PW_REQUIRED_USER),
+                  flush=True)
+            self._logout_and_clear()
+            self.user, self.pwd = resolve_account()      # force_14450=True → 豪2
+            try:
+                self._retry(lambda: self._login_once() or b"")
+            except PWError:
+                if not self._load_cookie_fallback():
+                    raise
+            who2 = self._account_name()
+            if who2 and who2 != PW_REQUIRED_USER:
+                raise PWError("切号失败：当前登录账号是 %r，不是 %s" % (who2, PW_REQUIRED_USER))
+        return True
 
     # ---------------- 发货列表 ----------------
     def list_page(self, shop_id: str, start: str, end: str, page: int = 1,
